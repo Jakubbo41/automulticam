@@ -138,7 +138,10 @@ def load_source_sequence(xml_path: str, sequence_name: str | None = None,
     else:
         seq = max(seqs, key=nonempty_tracks)
     if nonempty_tracks(seq) < 2:
-        print("warning: chosen sequence has fewer than 2 camera tracks", file=sys.stderr)
+        raise ValueError(
+            "Found fewer than 2 camera tracks. Premiere skips multicam clips in FCP XML export, "
+            "so export the multicam SOURCE sequence (one camera per track), not the edit sequence. "
+            "See README: 'Który plik eksportować'.")
 
     rate = _rate(seq.find("rate"))
     cameras: list[Camera] = []

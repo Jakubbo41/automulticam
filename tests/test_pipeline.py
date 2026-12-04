@@ -60,3 +60,12 @@ def test_end_to_end(fixture_dir):
     assert len(defined) == len(set(defined))
     assert root.find("sequence/media/audio/track/clipitem") is not None
     assert not list(root.iter("link"))
+
+
+def test_single_track_export_gives_clear_error(tmp_path):
+    x = tmp_path / "edit.xml"
+    x.write_text('<xmeml version="4"><sequence id="s"><name>Edit</name><duration>10</duration>'
+                 '<rate><timebase>25</timebase><ntsc>FALSE</ntsc></rate><media><video><track/></video></media>'
+                 '</sequence></xmeml>')
+    with pytest.raises(ValueError, match="SOURCE sequence"):
+        premiere_xml.load_source_sequence(str(x))

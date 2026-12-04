@@ -12,17 +12,30 @@ sekwencję z ujęć 1,5–5 s, tnąc w rytm muzyki. Wynik to plik XML, który im
 
 ## Użycie
 
-1. W Premiere otwórz **sekwencję źródłową multicam** (tę, w której każda kamera leży na osobnej ścieżce V1, V2, …,
-   a pod spodem jest miks audio).
-2. Zaznacz ją w panelu Project i wybierz **File › Export › Final Cut Pro XML…**.
-3. Uruchom:
+### Który plik eksportować
+
+Premiere **pomija klipy multicam** przy eksporcie do Final Cut Pro XML. Jeśli wyeksportujesz sekwencję montażową
+(tę z jedną warstwą z klipem multicam), w XML-u nie będzie kamer. Trzeba wyeksportować to, co jest *w środku* multicamu:
+
+1. W panelu Project kliknij prawym na klip multicam (ten, który leży na osi czasu) i wybierz **Open in Timeline**.
+   Zobaczysz wszystkie kamery jedna nad drugą (V1, V2, …) i audio pod spodem.
+2. Zaznacz wszystko (Ctrl+A) i skopiuj (Ctrl+C).
+3. Utwórz nową, zwykłą sekwencję (File › New › Sequence, te same ustawienia co projekt), wklej (Ctrl+V) na początek osi czasu.
+4. Sprawdź, czy pod kamerami jest finalny miks. Jeśli nie, dołóż go na A1 i ustaw w synchronie.
+5. Z tą nową sekwencją zaznaczoną wybierz **File › Export › Final Cut Pro XML…**.
+
+Kopiowanie do nowej sekwencji jest potrzebne, bo sama sekwencja źródłowa multicam też bywa pomijana przy eksporcie.
+
+### Uruchomienie
+
+1. Uruchom:
 
    ```
    automulticam "D:\Koncerty\koncert.xml"
    ```
 
-4. W Premiere: **File › Import** pliku `koncert_auto.xml`. Pojawi się sekwencja „… AUTO” z cięciami na V1 i audio pod spodem.
-5. `koncert_auto_shots.csv` zawiera listę ujęć z oceną, co przydaje się przy strojeniu.
+2. W Premiere: **File › Import** pliku `koncert_auto.xml`. Pojawi się sekwencja „… AUTO” z cięciami na V1 i audio pod spodem.
+3. `koncert_auto_shots.csv` zawiera listę ujęć z oceną, co przydaje się przy strojeniu.
 
 Analiza jest zapisywana w `.automulticam_cache`, więc ponowne uruchomienie z innymi ustawieniami trwa kilka sekund.
 
