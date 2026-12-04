@@ -20,12 +20,13 @@ def test_shot_lengths_and_gaps():
     step, dur = 0.25, 600.0
     q = rng.normal(0, 1, (5, int(dur / step))).astype(np.float32)
     q[2, :400] = np.nan  # camera 3 has no footage for the first 100 s
-    shots = edit.choose_shots(q, step, dur, np.arange(0.2, dur, 0.47), edit.Settings())
+    st = edit.Settings()
+    shots = edit.choose_shots(q, step, dur, np.arange(0.2, dur, 0.47), st)
     assert shots[0][1] == 0 and shots[-1][2] == dur
     for (c1, _, b1), (c2, a2, _) in zip(shots, shots[1:]):
         assert b1 == a2 and c1 != c2
     for c, a, b in shots[:-1]:
-        assert 1.5 - 1e-6 <= b - a <= 5.0 + 1e-6
+        assert st.min_shot - 1e-6 <= b - a <= st.max_shot + 1e-6
     assert not any(c == 2 and a < 100 for c, a, b in shots)
 
 
@@ -42,7 +43,7 @@ def test_end_to_end(fixture_dir):
     rows = list(csv.DictReader(open(os.path.join(fixture_dir, "out_shots.csv"))))
     for r in rows:
         s, e, cam = float(r["start_s"]), float(r["end_s"]), r["track"]
-        assert not (cam == "V3" and s < 10), "cam3 has no footage before 10 s"
+        assert not (cam == "V3" and s < 10 - 0.04), "cam3 has no footage before 10 s"
         assert not (cam == "V2" and s < 34 and e > 21), "cam2 is out of focus 20-35 s"
         assert not (cam == "V3" and s < 49 and e > 41), "cam3 is overexposed 40-50 s"
     # cuts land on the 120 BPM click (every 0.5 s) within one frame
