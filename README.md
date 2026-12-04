@@ -6,9 +6,20 @@ sekwencję z ujęć 6–10 s, tnąc w rytm muzyki. Wynik to plik XML, który imp
 
 ## Instalacja (Windows)
 
+Wszystko, łącznie z ffmpeg, instaluje się tylko w wirtualnym środowisku (venv) w folderze programu.
+
 1. Python 3.11+ z [python.org](https://www.python.org/downloads/) (zaznacz „Add to PATH”).
-2. ffmpeg: `winget install Gyan.FFmpeg` (potem otwórz nowe okno terminala).
-3. W folderze repo: `pip install .`
+2. W folderze repo:
+
+   ```
+   python -m venv .venv
+   .venv\Scripts\Activate.ps1
+   pip install -e .
+   ```
+
+   ffmpeg przychodzi z pakietem `imageio-ffmpeg` (do venv). Jeśli wolisz własny ffmpeg, podaj `--ffmpeg C:\ścieżka\ffmpeg.exe`.
+
+Aktualizacja: `git pull` (przy `pip install -e .` nie trzeba nic reinstalować, chyba że zmienią się zależności, wtedy znowu `pip install -e .`).
 
 ## Użycie
 

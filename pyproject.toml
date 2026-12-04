@@ -7,7 +7,7 @@ name = "automulticam"
 version = "0.1.0"
 description = "Auto-cut synced multicam concerts from a Premiere Pro XML export"
 requires-python = ">=3.10"
-dependencies = ["numpy>=1.24", "opencv-python-headless>=4.8"]
+dependencies = ["numpy>=1.24", "opencv-python-headless>=4.8", "imageio-ffmpeg>=0.5"]
 
 [project.optional-dependencies]
 dev = ["pytest"]

@@ -28,6 +28,15 @@ def _parse_remap(items: list[str]) -> list[tuple[str, str]]:
     return out
 
 
+def _bundled_ffmpeg() -> str | None:
+    """ffmpeg shipped inside the venv by the imageio-ffmpeg package."""
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return None
+
+
 def _find_winget_ffmpeg() -> str | None:
     """winget installs ffmpeg here; PATH only updates in newly opened terminals."""
     import glob
@@ -77,12 +86,11 @@ def main(argv: list[str] | None = None) -> int:
     out = args.output or os.path.splitext(args.xml)[0] + "_auto.xml"
     cache = args.cache or os.path.join(os.path.dirname(os.path.abspath(out)), ".automulticam_cache")
 
-    ffmpeg = (args.ffmpeg or os.environ.get("AUTOMULTICAM_FFMPEG") or shutil.which("ffmpeg")
-              or _find_winget_ffmpeg())
+    ffmpeg = (args.ffmpeg or os.environ.get("AUTOMULTICAM_FFMPEG") or _bundled_ffmpeg()
+              or shutil.which("ffmpeg") or _find_winget_ffmpeg())
     if not ffmpeg or not (os.path.isfile(ffmpeg) or shutil.which(ffmpeg)):
         print("Błąd: nie znaleziono programu ffmpeg.\n"
-              "1. Zainstaluj go w PowerShellu: winget install Gyan.FFmpeg\n"
-              "2. Zamknij WSZYSTKIE okna terminala i VS Code, otwórz je ponownie i sprawdź: ffmpeg -version\n"
+              "W aktywnym venv wpisz: pip install imageio-ffmpeg  (ffmpeg zainstaluje się tylko w venv)\n"
               "Albo podaj ścieżkę ręcznie: automulticam plik.xml --ffmpeg \"C:\\ffmpeg\\bin\\ffmpeg.exe\"",
               file=sys.stderr)
         return 2
