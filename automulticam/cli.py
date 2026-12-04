@@ -42,6 +42,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-beats", action="store_true", help="ignore the music, cut on a time grid")
     ap.add_argument("--remap", action="append", metavar="OLD=NEW",
                     help="rewrite media path prefixes, e.g. D:/Footage=E:/Footage")
+    ap.add_argument("--layout", choices=["stacked", "flat"], default="stacked",
+                    help="stacked: each camera on its own track, unused shots disabled (default); "
+                         "flat: chosen shots only, on V1")
     ap.add_argument("--cache", help="cache dir for analysis (default: next to the output)")
     args = ap.parse_args(argv)
 
@@ -87,7 +90,7 @@ def main(argv: list[str] | None = None) -> int:
     q = edit.quality(metrics, settings)
     shots = edit.choose_shots(q, args.step, dur_s, beats, settings)
     frames = edit.to_frames(shots, src.rate.fps)
-    n = premiere_xml.write_cut_sequence(src, frames, out)
+    n = premiere_xml.write_cut_sequence(src, frames, out, layout=args.layout)
 
     report = os.path.splitext(out)[0] + "_shots.csv"
     with open(report, "w", newline="", encoding="utf-8") as fh:
@@ -104,7 +107,7 @@ def main(argv: list[str] | None = None) -> int:
     for c, a, b in shots:
         use[src.cameras[c].name] += b - a
     print(f"{len(shots)} shots (avg {durs.mean():.1f}s, min {durs.min():.1f}s, max {durs.max():.1f}s), "
-          f"{n} clips on V1")
+          f"{n} visible clips ({args.layout} layout)")
     for name, t in use.items():
         print(f"  {name}: {100 * t / dur_s:.0f}%")
     print(f"Wrote {out}\n      {report}\nDone in {time.time() - t_start:.0f}s. "

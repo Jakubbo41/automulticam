@@ -38,7 +38,7 @@ def fixture_dir(tmp_path_factory):
 
 def test_end_to_end(fixture_dir):
     out = os.path.join(fixture_dir, "out.xml")
-    assert cli.main([os.path.join(fixture_dir, "koncert.xml"), "-o", out]) == 0
+    assert cli.main([os.path.join(fixture_dir, "koncert.xml"), "-o", out, "--layout", "flat"]) == 0
     rows = list(csv.DictReader(open(os.path.join(fixture_dir, "out_shots.csv"))))
     for r in rows:
         s, e, cam = float(r["start_s"]), float(r["end_s"]), r["track"]
@@ -69,3 +69,24 @@ def test_single_track_export_gives_clear_error(tmp_path):
                  '</sequence></xmeml>')
     with pytest.raises(ValueError, match="SOURCE sequence"):
         premiere_xml.load_source_sequence(str(x))
+
+
+def test_stacked_layout(fixture_dir):
+    out = os.path.join(fixture_dir, "stacked.xml")
+    assert cli.main([os.path.join(fixture_dir, "koncert.xml"), "-o", out]) == 0
+    rows = list(csv.DictReader(open(os.path.join(fixture_dir, "stacked_shots.csv"))))
+    root = ET.parse(out).getroot()
+    tracks = root.findall("sequence/media/video/track")
+    assert len(tracks) == 3
+    # exactly one enabled clip covers each frame, and it is on the chosen camera's track
+    owner = np.zeros(1500, int)
+    for ti, t in enumerate(tracks):
+        for ci in t.findall("clipitem"):
+            s, e = int(ci.findtext("start")), int(ci.findtext("end"))
+            if ci.findtext("enabled") == "TRUE":
+                owner[s:e] += 1
+                row = next(r for r in rows if abs(float(r["start_s"]) * 25 - s) <= 1)
+                assert row["track"] == f"V{ti + 1}"
+    assert (owner == 1).all()
+    # cam3 has no footage before 10 s, so its track has nothing there
+    assert all(int(ci.findtext("start")) >= 250 for ci in tracks[2].findall("clipitem"))

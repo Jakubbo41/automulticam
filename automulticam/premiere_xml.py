@@ -190,11 +190,15 @@ def _rate_el(parent: ET.Element, rate: Rate) -> None:
 
 
 def write_cut_sequence(src: SourceSequence, edits: list[tuple[int, int, int]], out_path: str,
-                       name: str | None = None) -> int:
-    """Write a new sequence with the given cuts on V1 and the source audio tracks.
+                       name: str | None = None, layout: str = "stacked") -> int:
+    """Write a new sequence with the given cuts and the source audio tracks.
 
     edits: list of (camera_index, start_frame, end_frame) on the timeline.
-    Returns the number of clipitems written on V1.
+    layout "flat": only the chosen shots, all on V1.
+    layout "stacked": every camera stays on its own track, cut at the same points; the chosen
+    shot is enabled and the others are disabled, so a shot can be swapped by toggling
+    Enable (Shift+E) on two clips.
+    Returns the number of enabled (visible) clipitems.
     """
     root = ET.Element("xmeml", version="4")
     seq = _sub(root, "sequence")
@@ -207,29 +211,50 @@ def write_cut_sequence(src: SourceSequence, edits: list[tuple[int, int, int]], o
     fmt = src.element.find("media/video/format")
     if fmt is not None:
         video.append(copy.deepcopy(fmt))
-    track = _sub(video, "track")
+    if layout not in ("flat", "stacked"):
+        raise ValueError(f"unknown layout {layout!r}")
 
     n = 0
-    cams = {c.index: c for c in src.cameras}
-    for cam_idx, s, e in edits:
-        for clip in cams[cam_idx].clips:
+    uid = 0
+
+    def emit(track_el: ET.Element, clip: Clip, a: int, b: int, enabled: bool) -> None:
+        nonlocal uid
+        uid += 1
+        ci = _sub(track_el, "clipitem")
+        ci.set("id", f"clipitem-auto-{uid}")
+        _sub(ci, "name", clip.name)
+        _sub(ci, "enabled", "TRUE" if enabled else "FALSE")
+        _sub(ci, "duration", src.files[clip.file_id].findtext("duration") or (b - a))
+        _rate_el(ci, src.rate)
+        _sub(ci, "start", a)
+        _sub(ci, "end", b)
+        src_in = clip.in_ + (a - clip.start)
+        _sub(ci, "in", src_in)
+        _sub(ci, "out", src_in + (b - a))
+        f = _sub(ci, "file")
+        f.set("id", clip.file_id)
+
+    def pieces(cam: Camera, s: int, e: int):
+        for clip in cam.clips:
             a, b = max(s, clip.start), min(e, clip.end)
-            if b <= a:
-                continue
-            n += 1
-            ci = _sub(track, "clipitem")
-            ci.set("id", f"clipitem-auto-{n}")
-            _sub(ci, "name", clip.name)
-            _sub(ci, "enabled", "TRUE")
-            _sub(ci, "duration", src.files[clip.file_id].findtext("duration") or (b - a))
-            _rate_el(ci, src.rate)
-            _sub(ci, "start", a)
-            _sub(ci, "end", b)
-            src_in = clip.in_ + (a - clip.start)
-            _sub(ci, "in", src_in)
-            _sub(ci, "out", src_in + (b - a))
-            f = _sub(ci, "file")
-            f.set("id", clip.file_id)
+            if b > a:
+                yield clip, a, b
+
+    cams = {c.index: c for c in src.cameras}
+    if layout == "flat":
+        track = _sub(video, "track")
+        for cam_idx, s, e in edits:
+            for clip, a, b in pieces(cams[cam_idx], s, e):
+                emit(track, clip, a, b, True)
+                n += 1
+    else:
+        for cam in src.cameras:
+            track = _sub(video, "track")
+            for cam_idx, s, e in edits:
+                for clip, a, b in pieces(cam, s, e):
+                    on = cam_idx == cam.index
+                    emit(track, clip, a, b, on)
+                    n += on
 
     # Audio: copy the source sequence audio as-is (the concert mix).
     audio_src = src.element.find("media/audio")

@@ -14,6 +14,8 @@ sekwencję z ujęć 1,5–5 s, tnąc w rytm muzyki. Wynik to plik XML, który im
 
 ### Który plik eksportować
 
+Jeśli kamery leżą po prostu na zwykłych ścieżkach (bez multicamu), wyeksportuj tę sekwencję od razu (krok 5).
+
 Premiere **pomija klipy multicam** przy eksporcie do Final Cut Pro XML. Jeśli wyeksportujesz sekwencję montażową
 (tę z jedną warstwą z klipem multicam), w XML-u nie będzie kamer. Trzeba wyeksportować to, co jest *w środku* multicamu:
 
@@ -34,7 +36,10 @@ Kopiowanie do nowej sekwencji jest potrzebne, bo sama sekwencja źródłowa mult
    automulticam "D:\Koncerty\koncert.xml"
    ```
 
-2. W Premiere: **File › Import** pliku `koncert_auto.xml`. Pojawi się sekwencja „… AUTO” z cięciami na V1 i audio pod spodem.
+2. W Premiere: **File › Import** pliku `koncert_auto.xml`. Pojawi się sekwencja „… AUTO”: każda kamera
+   na swojej ścieżce, pocięta w tych samych miejscach. Widoczne (włączone) jest tylko wybrane ujęcie, reszta jest
+   wyłączona. **Żeby podmienić ujęcie**, zaznacz włączony klip i ten z innej kamery w tym samym miejscu i wciśnij Shift+E
+   (Enable). Z `--layout flat` dostaniesz same wybrane ujęcia na V1.
 3. `koncert_auto_shots.csv` zawiera listę ujęć z oceną, co przydaje się przy strojeniu.
 
 Analiza jest zapisywana w `.automulticam_cache`, więc ponowne uruchomienie z innymi ustawieniami trwa kilka sekund.
@@ -65,8 +70,7 @@ W `camera_bias` w configu możesz faworyzować kamery, np. `"V1": 0.5` dla głó
 
 ## Ograniczenia MVP
 
-- Premiere nie pozwala skryptom przełączać kątów w klipie multicam, więc wynik to zwykłe cięcia, a nie multicam.
-  Poprawki robisz przez podmianę klipu (Alt+przeciągnięcie) albo ręcznie.
+- Premiere nie pozwala skryptom przełączać kątów w klipie multicam, więc wynik to zwykłe ścieżki z cięciami, a nie multicam.
 - Na razie nie ma detekcji twarzy ani wokalisty, zbliżeń czy planów ogólnych. To następny krok.
 - Przejścia i zagnieżdżone sekwencje w sekwencji źródłowej są pomijane.
 
