@@ -69,6 +69,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="stacked: each camera on its own track, unused shots disabled (default); "
                          "flat: chosen shots only, on V1")
     ap.add_argument("--ffmpeg", help="path to ffmpeg.exe if it is not on PATH")
+    ap.add_argument("--clear-cache", action="store_true", help="delete the analysis cache first")
     ap.add_argument("--cache", help="cache dir for analysis (default: next to the output)")
     args = ap.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
@@ -91,6 +92,9 @@ def main(argv: list[str] | None = None) -> int:
 
     out = args.output or os.path.splitext(args.xml)[0] + "_auto.xml"
     cache = args.cache or os.path.join(os.path.dirname(os.path.abspath(out)), ".automulticam_cache")
+    if args.clear_cache and os.path.isdir(cache):
+        shutil.rmtree(cache)
+        print(f"Usunięto cache: {cache}")
 
     ffmpeg = (args.ffmpeg or os.environ.get("AUTOMULTICAM_FFMPEG") or _bundled_ffmpeg()
               or shutil.which("ffmpeg") or _find_winget_ffmpeg())

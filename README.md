@@ -64,6 +64,7 @@ Analiza jest zapisywana w `.automulticam_cache`, więc ponowne uruchomienie z in
 | `--audio miks.wav --audio-offset 0` | miks z osobnego pliku, jeśli nie ma go w sekwencji |
 | `--sequence "Nazwa"` | wybór sekwencji, gdy w XML jest ich kilka |
 | `--remap D:/Footage=E:/Footage` | gdy pliki zostały przeniesione na inny dysk |
+| `--clear-cache` | usuń zapamiętaną analizę i licz od nowa |
 | `--no-beats` | tnij bez patrzenia na muzykę |
 
 W `camera_bias` w configu możesz faworyzować kamery, np. `"V1": 0.5` dla głównego planu ogólnego.
