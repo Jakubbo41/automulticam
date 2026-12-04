@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -24,19 +25,35 @@ def _ffmpeg_frames(path: str, start_s: float, dur_s: float, fps: float):
            "-i", path, "-t", f"{dur_s:.3f}", "-an", "-vf", f"fps={fps},scale={W}:{H},format=gray",
            "-f", "rawvideo", "-"]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    err_tail: list[str] = []
+
+    def drain():  # keep reading stderr so ffmpeg never blocks on a full pipe
+        for line in proc.stderr:
+            err_tail.append(line.decode(errors="replace").rstrip())
+            del err_tail[:-5]
+
+    import threading
+    t = threading.Thread(target=drain, daemon=True)
+    t.start()
     size = W * H
+    finished = False
     try:
         while True:
             buf = proc.stdout.read(size)
             if len(buf) < size:
+                finished = True
                 break
             yield np.frombuffer(buf, np.uint8).reshape(H, W)
     finally:
+        if not finished:
+            proc.kill()  # we stopped reading early on purpose (end of timeline)
         proc.stdout.close()
-        err = proc.stderr.read().decode(errors="replace")
         proc.wait()
-        if proc.returncode not in (0, None) and err:
-            raise RuntimeError(f"ffmpeg failed on {path}: {err.strip()[:500]}")
+        t.join(timeout=5)
+        if finished and proc.returncode not in (0, None) and err_tail:
+            # a damaged spot in the file: keep what we got, just warn
+            print(f"\n  uwaga: ffmpeg zgłosił błąd w {os.path.basename(path)}: {err_tail[-1][:200]}",
+                  file=sys.stderr)
 
 
 _WIN = cv2.createHanningWindow((W, H), cv2.CV_32F)
@@ -131,11 +148,13 @@ class Progress:
             done = sum(self.done.values())
             el = now - self.t0
             eta = el * (total - done) / done if done > 0 else 0
-            per = "  ".join(f"{self.names[k][:12]} {100 * self.done[k] / (self.totals[k] or 1):3.0f}%"
-                            for k in self.totals)
-            line = f"  {100 * done / total:5.1f}%  minęło {_fmt(el)}  zostało ~{_fmt(eta)}  |  {per}"
+            per = " ".join(f"{self.names[k][:10]} {100 * self.done[k] / (self.totals[k] or 1):.0f}%"
+                           for k in self.totals)
+            line = f"{100 * done / total:5.1f}%  minęło {_fmt(el)}  zostało ~{_fmt(eta)} | {per}"
             if self.tty:
-                self.stream.write("\r" + line[:200].ljust(120))
+                import shutil
+                width = max(20, shutil.get_terminal_size((80, 20)).columns - 1)
+                self.stream.write("\r" + line[:width].ljust(width))
             else:
                 self.stream.write(line + "\n")
             self.stream.flush()
