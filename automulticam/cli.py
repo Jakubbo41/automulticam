@@ -144,6 +144,13 @@ def main(argv: list[str] | None = None) -> int:
             print("Ładuję lokalny model AI (CLIP)...")
             model = vision.Clip()
             print(f"  model działa na: {model.device}")
+            if model.device == "CPU" and model.gpu_error:
+                hint = ("zaktualizuj sterownik NVIDIA (nvidia.com/drivers lub GeForce Experience) "
+                        "i uruchom ponownie"
+                        if any(c in model.gpu_error for c in ("801", " 35", "insufficient", "driver"))
+                        else "sprawdź `nvidia-smi` albo użyj: pip install -e .[ai-dml] (patrz README)")
+                print(f"  (karta graficzna nie ruszyła: {model.gpu_error}. Działa dalej na CPU, "
+                      f"wolniej. Co zrobić: {hint})")
         except ImportError:
             print("Błąd: brak pakietów AI. W aktywnym venv wpisz:  pip install -e .[ai]\n"
                   "(z kartą NVIDIA:  pip install -e .[ai-gpu]). Wymaga Pythona 3.10–3.14.",

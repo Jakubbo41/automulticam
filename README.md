@@ -117,6 +117,15 @@ pip install -e .[ai-gpu]     # karta NVIDIA (CUDA instaluje się do venv)
 pip install -e .[ai]         # bez karty NVIDIA, na procesorze
 ```
 
+Jeśli przy `[ai-gpu]` program pisze, że karta graficzna nie ruszyła (np. `CUDA failure 801`), wpisz `nvidia-smi`.
+Pokaże model karty, wersję sterownika i najwyższą obsługiwaną wersję CUDA. Najczęstsza przyczyna to za stary sterownik:
+zaktualizuj go (GeForce Experience / nvidia.com). Alternatywa bez CUDA, przez DirectX 12 (działa na każdej karcie):
+
+```
+pip uninstall -y onnxruntime-gpu onnxruntime
+pip install -e .[ai-dml]
+```
+
 Uruchomienie: `automulticam koncert.xml --ai`. W `_shots.csv` kolumna `ai_widac` mówi, co model widział w każdym ujęciu.
 Kamery już przeanalizowane bez `--ai` zostaną przeliczone raz jeszcze (model potrzebuje obrazu).
 Wagi i opisy kadrów można zmienić w configu (`w_vision`, `vision_prompts`) bez ponownej analizy wideo.

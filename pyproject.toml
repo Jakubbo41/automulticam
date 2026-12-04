@@ -13,6 +13,7 @@ dependencies = ["numpy>=1.24", "opencv-python-headless>=4.8", "imageio-ffmpeg>=0
 dev = ["pytest"]
 ai = ["onnxruntime>=1.20", "tokenizers>=0.15"]
 ai-gpu = ["onnxruntime-gpu[cuda,cudnn]>=1.21", "tokenizers>=0.15"]
+ai-dml = ["onnxruntime-directml>=1.20", "tokenizers>=0.15"]
 
 [project.scripts]
 automulticam = "automulticam.cli:main"

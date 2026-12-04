@@ -99,12 +99,26 @@ class Clip:
                 ort.preload_dlls()  # CUDA/cuDNN DLLs installed by pip inside the venv
             except Exception:
                 pass
-        avail = ort.get_available_providers()
-        providers = [p for p in ("CUDAExecutionProvider", "DmlExecutionProvider") if p in avail]
-        providers.append("CPUExecutionProvider")
         so = ort.SessionOptions()
         so.log_severity_level = 3
-        self.vision = ort.InferenceSession(str(MODEL_DIR / "vision_model.onnx"), so, providers=providers)
+        try:
+            ort.set_default_logger_severity(3)
+        except Exception:
+            pass
+        avail = ort.get_available_providers()
+        self.gpu_error = ""
+        self.vision = None
+        for p in ("CUDAExecutionProvider", "DmlExecutionProvider"):
+            if p not in avail:
+                continue
+            sess, err = self._try_session(ort, MODEL_DIR / "vision_model.onnx", so, [p, "CPUExecutionProvider"])
+            if sess is not None and sess.get_providers()[0] == p:
+                self.vision, providers = sess, [p, "CPUExecutionProvider"]
+                break
+            self.gpu_error = self.gpu_error or err or f"{p} niedostępny"
+        if self.vision is None:
+            providers = ["CPUExecutionProvider"]
+            self.vision = ort.InferenceSession(str(MODEL_DIR / "vision_model.onnx"), so, providers=providers)
         self.text = ort.InferenceSession(str(MODEL_DIR / "text_model.onnx"), so, providers=providers)
         used = self.vision.get_providers()[0]
         self.device = {"CUDAExecutionProvider": "GPU (CUDA)", "DmlExecutionProvider": "GPU (DirectML)"}.get(used, "CPU")
@@ -114,6 +128,23 @@ class Clip:
         self._v_in = self.vision.get_inputs()[0].name
         self._v_out = self._pick_output(self.vision, "image_embeds")
         self._t_out = self._pick_output(self.text, "text_embeds")
+
+    @staticmethod
+    def _try_session(ort, path, so, providers):
+        """Create a session without onnxruntime's multi-line 'EP Error' spam."""
+        import contextlib
+        import io
+        import re
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+                sess = ort.InferenceSession(str(path), so, providers=providers)
+        except Exception as e:  # noqa: BLE001
+            buf.write(str(e))
+            sess = None
+        text = buf.getvalue()
+        m = re.search(r"CUDA failure \d+[^;\n]*|CUDNN[^;\n]*|Error loading[^\n]*|LoadLibrary[^\n]*", text)
+        return sess, (m.group(0).strip() if m else text.strip().splitlines()[-1][:120] if text.strip() else "")
 
     @staticmethod
     def _pick_output(sess, preferred: str) -> str:
