@@ -10,8 +10,8 @@ from .analyze import METRICS
 
 @dataclass
 class Settings:
-    min_shot: float = 6.0          # seconds
-    max_shot: float = 10.0         # seconds
+    min_shot: float = 2.0          # seconds
+    max_shot: float = 8.0          # seconds
     grid: float = 0.5              # fallback cut points where there is no beat (s)
     cut_penalty: float = 0.4       # cost of each cut (score-seconds)
     beat_bonus: float = 0.6        # reward for cutting on a beat

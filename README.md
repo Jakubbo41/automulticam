@@ -2,7 +2,7 @@
 
 Automatyczny montaż koncertów multicam z Premiere Pro. Program analizuje każdą kamerę
 (ostrość, ekspozycja, drgania, ruch na scenie), wykrywa beat w miksie audio i składa
-sekwencję z ujęć 6–10 s, tnąc w rytm muzyki. Wynik to plik XML, który importujesz z powrotem do Premiere.
+sekwencję z ujęć 2–8 s, tnąc w rytm muzyki. Wynik to plik XML, który importujesz z powrotem do Premiere.
 
 ## Instalacja (Windows)
 
@@ -59,7 +59,7 @@ Analiza jest zapisywana w `.automulticam_cache`, więc ponowne uruchomienie z in
 
 | Opcja | Co robi |
 |---|---|
-| `--min-shot 8 --max-shot 10` | długość ujęć w sekundach (domyślnie 6–10) |
+| `--min-shot 8 --max-shot 10` | długość ujęć w sekundach (domyślnie 2–8) |
 | `--config moje.json` | wagi i ustawienia (wzór: `config.example.json`) |
 | `--audio miks.wav --audio-offset 0` | miks z osobnego pliku, jeśli nie ma go w sekwencji |
 | `--sequence "Nazwa"` | wybór sekwencji, gdy w XML jest ich kilka |
