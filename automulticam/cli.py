@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import time
+import xml.etree.ElementTree as ET
 
 import numpy as np
 
@@ -63,7 +64,23 @@ def main(argv: list[str] | None = None) -> int:
     out = args.output or os.path.splitext(args.xml)[0] + "_auto.xml"
     cache = args.cache or os.path.join(os.path.dirname(os.path.abspath(out)), ".automulticam_cache")
 
-    src = premiere_xml.load_source_sequence(args.xml, args.sequence, _parse_remap(args.remap))
+    xml_path = os.path.abspath(args.xml)
+    if not os.path.isfile(xml_path):
+        print(f"Błąd: nie ma pliku {xml_path}\n"
+              f"Jesteś teraz w folderze: {os.getcwd()}\n"
+              "Podaj pełną ścieżkę do XML-a w cudzysłowie, np. "
+              'automulticam "D:\\Koncerty\\koncert.xml", albo przejdź do jego folderu poleceniem cd.',
+              file=sys.stderr)
+        return 2
+    try:
+        src = premiere_xml.load_source_sequence(xml_path, args.sequence, _parse_remap(args.remap))
+    except ET.ParseError as e:
+        print(f"Błąd: {xml_path} nie jest poprawnym plikiem XML ({e}).\n"
+              "Wyeksportuj sekwencję w Premiere przez File > Export > Final Cut Pro XML.", file=sys.stderr)
+        return 2
+    except ValueError as e:
+        print(f"Błąd: {e}", file=sys.stderr)
+        return 2
     dur_s = src.duration / src.rate.fps
     print(f"Sequence '{src.name}': {len(src.cameras)} video tracks, {dur_s / 60:.1f} min, "
           f"{src.rate.fps:.3f} fps")

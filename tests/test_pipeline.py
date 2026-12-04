@@ -91,3 +91,12 @@ def test_stacked_layout(fixture_dir):
     assert (owner == 1).all()
     # cam3 has no footage before 10 s, so its track has nothing there
     assert all(int(ci.findtext("start")) >= 250 for ci in tracks[2].findall("clipitem"))
+
+
+def test_friendly_errors(tmp_path, capsys):
+    assert cli.main([str(tmp_path / "brak.xml")]) == 2
+    assert "nie ma pliku" in capsys.readouterr().err
+    bad = tmp_path / "zly.xml"
+    bad.write_text("to nie jest xml")
+    assert cli.main([str(bad)]) == 2
+    assert "nie jest poprawnym plikiem XML" in capsys.readouterr().err
