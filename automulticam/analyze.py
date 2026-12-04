@@ -13,11 +13,12 @@ import numpy as np
 from .premiere_xml import Camera, SourceSequence
 
 W, H = 320, 180
+FFMPEG = "ffmpeg"  # set by cli (--ffmpeg / auto-detect)
 METRICS = ("sharp", "bright", "clip_hi", "clip_lo", "motion", "shake")
 
 
 def _ffmpeg_frames(path: str, start_s: float, dur_s: float, fps: float):
-    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-hwaccel", "auto", "-ss", f"{start_s:.3f}",
+    cmd = [FFMPEG, "-v", "error", "-nostdin", "-hwaccel", "auto", "-ss", f"{start_s:.3f}",
            "-i", path, "-t", f"{dur_s:.3f}", "-an", "-vf", f"fps={fps},scale={W}:{H},format=gray",
            "-f", "rawvideo", "-"]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -120,7 +121,7 @@ HOP = 256
 
 
 def decode_audio(path: str, start_s: float = 0.0, dur_s: float | None = None) -> np.ndarray:
-    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{start_s:.3f}", "-i", path]
+    cmd = [FFMPEG, "-v", "error", "-nostdin", "-ss", f"{start_s:.3f}", "-i", path]
     if dur_s is not None:
         cmd += ["-t", f"{dur_s:.3f}"]
     cmd += ["-vn", "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"]

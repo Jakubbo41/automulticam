@@ -8,6 +8,7 @@ import argparse
 import csv
 import json
 import os
+import shutil
 import sys
 import time
 import xml.etree.ElementTree as ET
@@ -25,6 +26,17 @@ def _parse_remap(items: list[str]) -> list[tuple[str, str]]:
         old, new = it.split("=", 1)
         out.append((old.replace("\\", "/"), new.replace("\\", "/")))
     return out
+
+
+def _find_winget_ffmpeg() -> str | None:
+    """winget installs ffmpeg here; PATH only updates in newly opened terminals."""
+    import glob
+    base = os.environ.get("LOCALAPPDATA")
+    if not base:
+        return None
+    hits = sorted(glob.glob(os.path.join(base, "Microsoft", "WinGet", "Packages", "Gyan.FFmpeg*",
+                                         "*", "bin", "ffmpeg.exe")))
+    return hits[-1] if hits else None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -46,6 +58,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--layout", choices=["stacked", "flat"], default="stacked",
                     help="stacked: each camera on its own track, unused shots disabled (default); "
                          "flat: chosen shots only, on V1")
+    ap.add_argument("--ffmpeg", help="path to ffmpeg.exe if it is not on PATH")
     ap.add_argument("--cache", help="cache dir for analysis (default: next to the output)")
     args = ap.parse_args(argv)
 
@@ -63,6 +76,17 @@ def main(argv: list[str] | None = None) -> int:
 
     out = args.output or os.path.splitext(args.xml)[0] + "_auto.xml"
     cache = args.cache or os.path.join(os.path.dirname(os.path.abspath(out)), ".automulticam_cache")
+
+    ffmpeg = (args.ffmpeg or os.environ.get("AUTOMULTICAM_FFMPEG") or shutil.which("ffmpeg")
+              or _find_winget_ffmpeg())
+    if not ffmpeg or not (os.path.isfile(ffmpeg) or shutil.which(ffmpeg)):
+        print("Błąd: nie znaleziono programu ffmpeg.\n"
+              "1. Zainstaluj go w PowerShellu: winget install Gyan.FFmpeg\n"
+              "2. Zamknij WSZYSTKIE okna terminala i VS Code, otwórz je ponownie i sprawdź: ffmpeg -version\n"
+              "Albo podaj ścieżkę ręcznie: automulticam plik.xml --ffmpeg \"C:\\ffmpeg\\bin\\ffmpeg.exe\"",
+              file=sys.stderr)
+        return 2
+    analyze.FFMPEG = ffmpeg
 
     xml_path = os.path.abspath(args.xml)
     if not os.path.isfile(xml_path):

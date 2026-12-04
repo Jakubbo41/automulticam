@@ -100,3 +100,8 @@ def test_friendly_errors(tmp_path, capsys):
     bad.write_text("to nie jest xml")
     assert cli.main([str(bad)]) == 2
     assert "nie jest poprawnym plikiem XML" in capsys.readouterr().err
+
+
+def test_missing_ffmpeg(tmp_path, capsys):
+    assert cli.main(["x.xml", "--ffmpeg", str(tmp_path / "nie_ma_ffmpeg.exe")]) == 2
+    assert "nie znaleziono programu ffmpeg" in capsys.readouterr().err
