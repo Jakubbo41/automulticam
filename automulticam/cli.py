@@ -15,7 +15,7 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 
-from . import analyze, edit, premiere_xml
+from . import analyze, edit, notes as notes_mod, premiere_xml
 
 
 def _parse_remap(items: list[str]) -> list[tuple[str, str]]:
@@ -62,6 +62,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--step", type=float, default=0.25, help="analysis step in seconds")
     ap.add_argument("--workers", type=int, default=0,
                     help="cameras analysed in parallel (default: one per drive)")
+    ap.add_argument("--uwagi", help="text file with notes (default: uwagi.txt or <xml>_uwagi.txt next to the XML)")
+    ap.add_argument("--bez-markerow", action="store_true", help="ignore Premiere sequence markers")
     ap.add_argument("--ai", action="store_true",
                     help="local AI model (CLIP) recognises what is in the shot; needs: pip install -e .[ai]")
     ap.add_argument("--no-beats", action="store_true", help="ignore the music, cut on a time grid")
@@ -173,8 +175,53 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print("  no beats found, cutting on a time grid")
 
+    # ---- user notes: uwagi.txt + Premiere markers
+    notes = notes_mod.Notes()
+    uw = args.uwagi
+    if not uw:
+        for cand in (os.path.splitext(xml_path)[0] + "_uwagi.txt",
+                     os.path.join(os.path.dirname(xml_path), "uwagi.txt")):
+            if os.path.isfile(cand):
+                uw = cand
+                break
+    if uw:
+        if not os.path.isfile(uw):
+            print(f"Błąd: nie ma pliku z uwagami {uw}", file=sys.stderr)
+            return 2
+        with open(uw, encoding="utf-8-sig", errors="replace") as fh:
+            notes_mod.parse_text(fh.read(), notes)
+        print(f"Uwagi z pliku {os.path.basename(uw)}:")
+    if not args.bez_markerow:
+        before = len(notes.messages)
+        notes_mod.parse_markers(src.element, src.rate.fps, dur_s, notes)
+        if len(notes.messages) > before and not uw:
+            print("Uwagi z markerów:")
+    for m in notes.messages:
+        print("  " + m)
+    bias, rate = notes_mod.build_arrays(notes, len(src.cameras), n_samples, args.step)
+
     q = edit.quality(metrics, settings, vis_score)
-    shots = edit.choose_shots(q, args.step, dur_s, beats, settings)
+    shots = edit.choose_shots(q, args.step, dur_s, beats, settings, bias, rate)
+    # share limits ("max 20%"): raise/lower a camera's score until its screen time fits
+    if notes.share_max or notes.share_min:
+        lam = np.zeros(len(src.cameras))
+        for _ in range(12):
+            share = np.zeros(len(src.cameras))
+            for c, a, b in shots:
+                share[c] += (b - a) / dur_s
+            changed = False
+            for c, mx in notes.share_max.items():
+                if 0 <= c < len(lam) and share[c] > mx + 0.02:
+                    lam[c] -= 0.5 + 4 * (share[c] - mx)
+                    changed = True
+            for c, mn in notes.share_min.items():
+                if 0 <= c < len(lam) and share[c] < mn - 0.02:
+                    lam[c] += 0.5 + 4 * (mn - share[c])
+                    changed = True
+            if not changed:
+                break
+            shots = edit.choose_shots(q, args.step, dur_s, beats, settings,
+                                      bias + lam[:, None].astype(np.float32), rate)
     frames = edit.to_frames(shots, src.rate.fps)
     n = premiere_xml.write_cut_sequence(src, frames, out, layout=args.layout)
 

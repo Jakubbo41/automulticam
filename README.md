@@ -69,6 +69,41 @@ Analiza jest zapisywana w `.automulticam_cache`, więc ponowne uruchomienie z in
 
 W `camera_bias` w configu możesz faworyzować kamery, np. `"V1": 0.5` dla głównego planu ogólnego.
 
+## Uwagi: jak ma się zachowywać
+
+### Plik `uwagi.txt`
+
+Połóż obok XML-a plik `uwagi.txt` (albo `koncert_uwagi.txt`, albo wskaż go przez `--uwagi plik.txt`).
+Wielkość liter i polskie znaki nie mają znaczenia. Przykład:
+
+```
+# kamery (cały koncert)
+V1 = plan ogólny, max 20%
+V2 = wokalista, ulubiona
+V3 +
+V4 = słaba, tylko gdy nie ma innej
+V5 = min 10%
+
+# fragmenty (czas na osi sekwencji, m:ss albo h:mm:ss)
+12:30-13:10 V3            tylko kamera 3 (bez przełączania)
+20:00-21:15 bez V5        bez kamery 5
+35:10-36:00 bez cięć      trzymaj jedno ujęcie
+40:00-44:30 szybko        krótsze ujęcia (albo: wolno)
+1:02:00-1:03:00 V2+       w tym fragmencie częściej V2
+```
+
+Słowa, które działają przy kamerach: `ulubiona`, `główna`, `więcej`, `+`, `++` (częściej);
+`słaba`, `unikaj`, `mniej`, `-`, `--` (rzadziej); `tylko gdy nie ma innej` / `awaryjna`;
+`max 20%`, `min 10%` (udział w całym montażu). Reszta to opis dla Ciebie.
+Program na starcie wypisuje, jak zrozumiał każdą linijkę; linie z `NIE ROZUMIEM` zostały pominięte.
+
+### Markery w Premiere
+
+Te same polecenia można wpisać w nazwę markera na sekwencji (klawisz M, potem podwójne kliknięcie na markerze).
+Ustaw markerowi długość (Duration) na cały fragment. Marker bez długości działa do następnego markera, maks. 30 s.
+Przykłady nazw: `V3`, `bez V5`, `bez cięć`, `szybko`, `wolno`, `V2+`.
+Markery muszą być na sekwencji, którą eksportujesz (nie na klipach). `--bez-markerow` je wyłącza.
+
 ## Tryb AI (lokalny model, opcjonalny)
 
 Z opcją `--ai` lokalny model CLIP (ViT-B/32, ok. 600 MB, pobierany raz do folderu `models/` w folderze programu)

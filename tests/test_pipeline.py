@@ -124,3 +124,59 @@ def test_ai_mode_with_fake_model(fixture_dir, tmp_path, monkeypatch):
     # second run comes from the cache (embeddings included)
     assert cli.main([os.path.join(fixture_dir, "koncert.xml"), "-o", out, "--ai",
                      "--cache", str(tmp_path / "cache")]) == 0
+
+
+def test_parse_notes():
+    from automulticam import notes
+    n = notes.parse_text("""
+        # komentarz
+        V1 = plan ogólny, max 20%
+        V2 = wokalista, ulubiona
+        V4 = słaba, tylko gdy nie ma innej
+        V3 +
+        12:30-13:10 V3
+        1:20:00 - 1:21:15 bez V5
+        35:10-36:00 bez cięć
+        40:00-44:30 SZYBKO
+        co to jest
+    """)
+    assert n.share_max == {0: 0.2}
+    assert n.bias[1] > 0 and n.bias[3] < -2 and n.bias[2] > 0
+    r = {x.source.split()[0]: x for x in n.ranges}
+    assert r["12:30-13:10"].only == [2] and r["12:30-13:10"].t0 == 750
+    assert r["1:20:00"].exclude == [4] and r["1:20:00"].t0 == 4800
+    assert r["35:10-36:00"].rate == 0
+    assert r["40:00-44:30"].rate > 1
+    assert any("NIE ROZUMIEM" in m for m in n.messages)
+
+
+def test_notes_steer_the_edit(fixture_dir):
+    uw = os.path.join(fixture_dir, "notes_test.txt")
+    with open(uw, "w", encoding="utf-8") as fh:
+        fh.write("V3 = max 20%\n0:20-0:30 V1\n0:40-0:52 bez cięć\n")
+    out = os.path.join(fixture_dir, "notes.xml")
+    assert cli.main([os.path.join(fixture_dir, "koncert.xml"), "-o", out, "--uwagi", uw]) == 0
+    rows = [(float(r["start_s"]), float(r["end_s"]), r["track"])
+            for r in csv.DictReader(open(os.path.join(fixture_dir, "notes_shots.csv")))]
+    for a, b, cam in rows:
+        if a < 29.9 and b > 20.1:
+            assert cam == "V1"
+        assert not (40.1 < a < 51.9), "no cut inside the no-cut range"
+    share3 = sum(b - a for a, b, c in rows if c == "V3") / 60
+    assert share3 <= 0.22
+
+
+def test_markers(fixture_dir, tmp_path):
+    src = open(os.path.join(fixture_dir, "koncert.xml"), encoding="utf-8").read()
+    mk = ("<marker><name>bez V1</name><comment></comment><in>125</in><out>375</out></marker>"
+          "<marker><name>V2</name><in>1000</in><out>1250</out></marker>")
+    x = tmp_path / "m.xml"
+    x.write_text(src.replace("</media></sequence>", "</media>" + mk + "</sequence>"), encoding="utf-8")
+    out = str(tmp_path / "m_out.xml")
+    assert cli.main([str(x), "-o", out, "--cache", os.path.join(fixture_dir, ".automulticam_cache")]) == 0
+    for r in csv.DictReader(open(tmp_path / "m_out_shots.csv")):
+        a, b, cam = float(r["start_s"]), float(r["end_s"]), r["track"]
+        if a < 14.9 and b > 5.1:
+            assert cam != "V1"
+        if a < 49.9 and b > 40.1:
+            assert cam == "V2"

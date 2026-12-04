@@ -110,13 +110,28 @@ def candidate_times(duration: float, beats: np.ndarray, grid: float) -> tuple[np
 
 
 def choose_shots(q: np.ndarray, step: float, duration: float, beats: np.ndarray,
-                 s: Settings) -> list[tuple[int, float, float]]:
-    """Dynamic programming over cut candidates. Returns [(camera, start_s, end_s), ...]."""
+                 s: Settings, bias: np.ndarray | None = None,
+                 rate: np.ndarray | None = None) -> list[tuple[int, float, float]]:
+    """Dynamic programming over cut candidates. Returns [(camera, start_s, end_s), ...].
+
+    bias: extra score per second (n_cams, n) from user notes.
+    rate: per-sample "time speed" (n,) for shot length: 1 normal, >1 shorter shots,
+          <1 longer shots, 0 = no cuts there (time does not count towards max_shot).
+    """
     C = q.shape[0]
     if C == 0:
         return []
     qq = np.where(np.isfinite(q), q, s.no_media).astype(np.float64)
+    if bias is not None:
+        qq = qq + bias
     P = np.concatenate([np.zeros((C, 1)), np.cumsum(qq, axis=1)], axis=1) * step
+    n = q.shape[1]
+    if rate is None:
+        rate = np.ones(n, np.float32)
+    F = np.concatenate([[0.0], np.cumsum(rate.astype(np.float64) * step)])
+
+    def eff(t):  # effective (rate-weighted) time
+        return np.interp(np.asarray(t) / step, np.arange(n + 1), F)
 
     def seg(t0: np.ndarray, t1: float) -> np.ndarray:  # (J,) -> (J, C)
         k0 = np.clip(np.round(t0 / step).astype(int), 0, P.shape[1] - 1)
@@ -124,6 +139,13 @@ def choose_shots(q: np.ndarray, step: float, duration: float, beats: np.ndarray,
         return (P[:, k1][None, :] - P[:, k0].T)
 
     T, is_beat = candidate_times(duration, beats, s.grid)
+    # no cuts strictly inside "bez cięć" ranges
+    k = np.clip((T / step).astype(int), 0, n - 1)
+    km = np.clip(k - 1, 0, n - 1)
+    inside = (rate[k] == 0) & (rate[km] == 0)
+    inside[0] = inside[-1] = False
+    T, is_beat = T[~inside], is_beat[~inside]
+    FT = eff(T)
     N = len(T)
     NEG = -1e18
     A = C + 1  # previous-camera index C means "none" (start of edit)
@@ -134,14 +156,12 @@ def choose_shots(q: np.ndarray, step: float, duration: float, beats: np.ndarray,
     aba = np.zeros((A, C), bool)
     aba[:C] = np.eye(C, dtype=bool)                     # [a, c]
 
-    lo_ptr = 0
     for i in range(1, N):
         ti = T[i]
         last = i == N - 1
-        while T[lo_ptr] < ti - s.max_shot - 1e-9:
-            lo_ptr += 1
-        js = np.arange(lo_ptr, i)
-        dur = ti - T[js]
+        lo = int(np.searchsorted(FT, FT[i] - s.max_shot - 1e-9, side="left"))
+        js = np.arange(min(lo, i), i)
+        dur = FT[i] - FT[js]
         ok = dur >= s.min_shot - 1e-9
         if last:
             ok |= True  # the final shot may be shorter
