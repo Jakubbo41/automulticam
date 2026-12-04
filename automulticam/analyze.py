@@ -22,7 +22,7 @@ METRICS = ("sharp", "bright", "clip_hi", "clip_lo", "motion", "shake")
 def _ffmpeg_frames(path: str, start_s: float, dur_s: float, fps: float):
     cmd = [FFMPEG, "-v", "error", "-nostdin", "-hwaccel", "auto",
            "-skip_loop_filter", "all", "-flags2", "fast", "-ss", f"{start_s:.3f}",
-           "-i", path, "-t", f"{dur_s:.3f}", "-an", "-vf", f"fps={fps},scale={W}:{H},format=gray",
+           "-i", path, "-t", f"{dur_s:.3f}", "-an", "-vf", f"fps={fps},scale={W}:{H},format=rgb24",
            "-f", "rawvideo", "-"]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     err_tail: list[str] = []
@@ -35,7 +35,7 @@ def _ffmpeg_frames(path: str, start_s: float, dur_s: float, fps: float):
     import threading
     t = threading.Thread(target=drain, daemon=True)
     t.start()
-    size = W * H
+    size = W * H * 3
     finished = False
     try:
         while True:
@@ -43,7 +43,7 @@ def _ffmpeg_frames(path: str, start_s: float, dur_s: float, fps: float):
             if len(buf) < size:
                 finished = True
                 break
-            yield np.frombuffer(buf, np.uint8).reshape(H, W)
+            yield np.frombuffer(buf, np.uint8).reshape(H, W, 3)
     finally:
         if not finished:
             proc.kill()  # we stopped reading early on purpose (end of timeline)
@@ -77,13 +77,26 @@ def frame_metrics(gray: np.ndarray, prev: np.ndarray | None) -> tuple[float, ...
 
 
 def analyze_camera(cam: Camera, fps_seq: float, n_samples: int, step: float,
-                   progress=None) -> np.ndarray:
-    """Return array (len(METRICS), n_samples), NaN where the camera has no media.
+                   progress=None, model=None) -> tuple[np.ndarray, np.ndarray | None]:
+    """Return (metrics (len(METRICS), n_samples), clip embeddings (n_v, 512) or None).
 
-    progress(seconds) is called with the number of media seconds analysed so far.
+    NaN where the camera has no media. progress(seconds) gets media seconds done so far.
     """
-    done = 0.0
+    from . import vision
     out = np.full((len(METRICS), n_samples), np.nan, dtype=np.float32)
+    every = max(1, int(round(vision.EVERY / step)))
+    n_v = (n_samples + every - 1) // every
+    emb = np.full((n_v, 512), np.nan, np.float16) if model is not None else None
+    batch: list[tuple[int, np.ndarray]] = []
+
+    def flush():
+        if batch:
+            e = model.embed_images([b[1] for b in batch])
+            for (vi, _), row in zip(batch, e):
+                emb[vi] = row
+            batch.clear()
+
+    done = 0.0
     for clip in cam.clips:
         t0 = clip.start / fps_seq
         dur = (clip.end - clip.start) / fps_seq
@@ -92,18 +105,25 @@ def analyze_camera(cam: Camera, fps_seq: float, n_samples: int, step: float,
         # seek so that decoded frames land on our timeline sample grid
         offset = first * step - t0
         prev = None
-        for k, frame in enumerate(_ffmpeg_frames(clip.path, src0 + offset, dur - offset, 1.0 / step)):
+        for k, rgb in enumerate(_ffmpeg_frames(clip.path, src0 + offset, dur - offset, 1.0 / step)):
             idx = first + k
             if idx >= n_samples:
                 break
+            frame = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
             out[:, idx] = frame_metrics(frame, prev)
             prev = frame
+            if model is not None and idx % every == 0:
+                batch.append((idx // every, rgb.copy()))
+                if len(batch) >= 32:
+                    flush()
             if progress is not None:
                 progress(done + (k + 1) * step)
         done += dur
         if progress is not None:
             progress(done)
-    return out
+    if model is not None:
+        flush()
+    return out, emb
 
 
 def _drive_of(cam: Camera) -> str:
@@ -176,30 +196,38 @@ def _cache_key(cam: Camera, step: float) -> str:
 
 
 def analyze_video(src: SourceSequence, step: float = 0.25, cache_dir: str | None = None,
-                  workers: int = 0, log=print) -> np.ndarray:
-    """Return metrics array of shape (n_cams, len(METRICS), n_samples).
+                  workers: int = 0, log=print, model=None) -> tuple[np.ndarray, list | None]:
+    """Return (metrics (n_cams, len(METRICS), n_samples), per-camera CLIP embeddings or None).
 
     workers=0 (auto): cameras on the same drive are read one after another (parallel reads
     make a hard disk seek constantly), different drives run in parallel.
     """
+    from . import vision
     fps = src.rate.fps
     n = int(np.ceil(src.duration / fps / step))
+    every = max(1, int(round(vision.EVERY / step)))
+    n_v = (n + every - 1) // every
     results: dict[int, np.ndarray] = {}
+    embs: dict[int, np.ndarray] = {}
     todo: list[tuple[Camera, str | None]] = []
 
     for cam in src.cameras:
         if not cam.clips:
             results[cam.index] = np.full((len(METRICS), n), np.nan, dtype=np.float32)
+            embs[cam.index] = np.full((n_v, 512), np.nan, np.float16)
             continue
         path = None
         if cache_dir:
             os.makedirs(cache_dir, exist_ok=True)
             path = os.path.join(cache_dir, f"cam{cam.index}_{_cache_key(cam, step)}.npy")
-            if os.path.exists(path):
+            vpath = path[:-4] + "_clip.npy"
+            if os.path.exists(path) and (model is None or os.path.exists(vpath)):
                 arr = np.load(path)
                 if arr.shape[1] == n:
                     log(f"  {cam.name}: z pamięci podręcznej (cache)")
                     results[cam.index] = arr
+                    if model is not None:
+                        embs[cam.index] = np.load(vpath)
                     continue
         todo.append((cam, path))
 
@@ -218,11 +246,16 @@ def analyze_video(src: SourceSequence, step: float = 0.25, cache_dir: str | None
 
         def run_group(items):
             for cam, path in items:
-                arr = analyze_camera(cam, fps, n, step,
-                                     progress=lambda sec, i=cam.index: prog.update(i, sec))
+                arr, emb = analyze_camera(cam, fps, n, step, model=model,
+                                          progress=lambda sec, i=cam.index: prog.update(i, sec))
                 if path:
-                    np.save(path, arr)  # saved per camera, so an interrupted run keeps finished ones
+                    # saved per camera, so an interrupted run keeps finished ones
+                    if emb is not None:
+                        np.save(path[:-4] + "_clip.npy", emb)
+                    np.save(path, arr)
                 results[cam.index] = arr
+                if emb is not None:
+                    embs[cam.index] = emb
 
         with ThreadPoolExecutor(max_workers=len(groups)) as ex:
             for f in [ex.submit(run_group, g) for g in groups]:
@@ -230,8 +263,9 @@ def analyze_video(src: SourceSequence, step: float = 0.25, cache_dir: str | None
         prog.finish()
 
     if not src.cameras:
-        return np.zeros((0, len(METRICS), n), np.float32)
-    return np.stack([results[c.index] for c in src.cameras])
+        return np.zeros((0, len(METRICS), n), np.float32), None
+    metrics = np.stack([results[c.index] for c in src.cameras])
+    return metrics, ([embs[c.index] for c in src.cameras] if model is not None else None)
 
 
 # --------------------------------------------------------------------------- audio

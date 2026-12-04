@@ -3,3 +3,4 @@ __pycache__/
 .automulticam_cache/
 .pytest_cache/
 fixture/
+models/

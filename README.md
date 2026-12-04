@@ -69,6 +69,23 @@ Analiza jest zapisywana w `.automulticam_cache`, więc ponowne uruchomienie z in
 
 W `camera_bias` w configu możesz faworyzować kamery, np. `"V1": 0.5` dla głównego planu ogólnego.
 
+## Tryb AI (lokalny model, opcjonalny)
+
+Z opcją `--ai` lokalny model CLIP (ViT-B/32, ok. 600 MB, pobierany raz do folderu `models/` w folderze programu)
+ocenia, co jest w kadrze: wokalista, gitarzysta, perkusja, plan ogólny, publiczność, ale też ciemny/nieostry kadr,
+pusta scena, sufit, czyjeś plecy. Dobre kadry dostają punkty, złe tracą. Nic nie wychodzi poza Twój komputer.
+
+Wymaga Pythona **3.10–3.14** (dla 3.15 nie ma jeszcze bibliotek AI). Instalacja w venv:
+
+```
+pip install -e .[ai-gpu]     # karta NVIDIA (CUDA instaluje się do venv)
+pip install -e .[ai]         # bez karty NVIDIA, na procesorze
+```
+
+Uruchomienie: `automulticam koncert.xml --ai`. W `_shots.csv` kolumna `ai_widac` mówi, co model widział w każdym ujęciu.
+Kamery już przeanalizowane bez `--ai` zostaną przeliczone raz jeszcze (model potrzebuje obrazu).
+Wagi i opisy kadrów można zmienić w configu (`w_vision`, `vision_prompts`) bez ponownej analizy wideo.
+
 ## Jak to działa
 
 1. **Analiza obrazu**: ffmpeg dekoduje każdą kamerę w 320×180, 4 klatki/s. Dla każdej klatki liczone są:
@@ -83,7 +100,6 @@ W `camera_bias` w configu możesz faworyzować kamery, np. `"V1": 0.5` dla głó
 ## Ograniczenia MVP
 
 - Premiere nie pozwala skryptom przełączać kątów w klipie multicam, więc wynik to zwykłe ścieżki z cięciami, a nie multicam.
-- Na razie nie ma detekcji twarzy ani wokalisty, zbliżeń czy planów ogólnych. To następny krok.
 - Przejścia i zagnieżdżone sekwencje w sekwencji źródłowej są pomijane.
 
 ## Testy

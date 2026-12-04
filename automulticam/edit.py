@@ -20,6 +20,8 @@ class Settings:
     w_exposure: float = 2.0
     w_shake: float = 1.0
     w_motion: float = 0.5
+    w_vision: float = 1.0          # weight of the local AI model (--ai)
+    vision_prompts: dict[str, float] = field(default_factory=dict)  # overrides DEFAULT_PROMPTS
     no_media: float = -50.0        # score per second for a camera without footage
     camera_bias: dict[int, float] = field(default_factory=dict)  # track index -> bonus
 
@@ -56,7 +58,7 @@ def _smooth(x: np.ndarray, k: int = 3) -> np.ndarray:
     return out
 
 
-def quality(metrics: np.ndarray, s: Settings) -> np.ndarray:
+def quality(metrics: np.ndarray, s: Settings, vision_score: np.ndarray | None = None) -> np.ndarray:
     """metrics: (n_cams, n_metrics, n_samples) -> score per second (n_cams, n_samples), NaN = no media."""
     m = {name: metrics[:, i, :] for i, name in enumerate(METRICS)}
     n_cams, n = metrics.shape[0], metrics.shape[2]
@@ -77,9 +79,18 @@ def quality(metrics: np.ndarray, s: Settings) -> np.ndarray:
         whip = np.clip((mot - 0.12) / 0.10, 0, 2)
         qc = (s.camera_bias.get(c, 0.0) + 0.5 * s.w_sharp * sharp - s.w_exposure * expo
               - s.w_shake * shake + s.w_motion * (interest - whip))
+        if vision_score is not None:
+            qc = qc + s.w_vision * np.nan_to_num(vision_score[c])
         qc[~has] = np.nan
         q[c] = _smooth(qc)
     return q
+
+
+def upsample(per_frame: list[np.ndarray], n: int, every: int) -> np.ndarray:
+    """Per-camera values sampled every `every` steps -> (n_cams, n)."""
+    return np.stack([np.repeat(v, every)[:n] if len(v) * every >= n
+                     else np.pad(np.repeat(v, every), (0, n - len(v) * every), constant_values=np.nan)
+                     for v in per_frame])
 
 
 def candidate_times(duration: float, beats: np.ndarray, grid: float) -> tuple[np.ndarray, np.ndarray]:

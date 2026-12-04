@@ -105,3 +105,22 @@ def test_friendly_errors(tmp_path, capsys):
 def test_missing_ffmpeg(tmp_path, capsys):
     assert cli.main(["x.xml", "--ffmpeg", str(tmp_path / "nie_ma_ffmpeg.exe")]) == 2
     assert "nie znaleziono programu ffmpeg" in capsys.readouterr().err
+
+
+def test_ai_mode_with_fake_model(fixture_dir, tmp_path, monkeypatch):
+    pytest.importorskip("onnxruntime")
+    pytest.importorskip("onnx")
+    from automulticam import vision
+
+    from .fake_clip import make as make_clip
+    make_clip(str(tmp_path))
+    monkeypatch.setattr(vision, "MODEL_DIR", tmp_path)
+    out = os.path.join(fixture_dir, "ai.xml")
+    assert cli.main([os.path.join(fixture_dir, "koncert.xml"), "-o", out, "--ai",
+                     "--cache", str(tmp_path / "cache")]) == 0
+    rows = list(csv.DictReader(open(os.path.join(fixture_dir, "ai_shots.csv"))))
+    assert rows and all(r["ai_widac"] for r in rows)
+    assert list((tmp_path / "cache").glob("*_clip.npy"))
+    # second run comes from the cache (embeddings included)
+    assert cli.main([os.path.join(fixture_dir, "koncert.xml"), "-o", out, "--ai",
+                     "--cache", str(tmp_path / "cache")]) == 0

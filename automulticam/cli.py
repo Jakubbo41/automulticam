@@ -62,6 +62,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--step", type=float, default=0.25, help="analysis step in seconds")
     ap.add_argument("--workers", type=int, default=0,
                     help="cameras analysed in parallel (default: one per drive)")
+    ap.add_argument("--ai", action="store_true",
+                    help="local AI model (CLIP) recognises what is in the shot; needs: pip install -e .[ai]")
     ap.add_argument("--no-beats", action="store_true", help="ignore the music, cut on a time grid")
     ap.add_argument("--remap", action="append", metavar="OLD=NEW",
                     help="rewrite media path prefixes, e.g. D:/Footage=E:/Footage")
@@ -133,8 +135,33 @@ def main(argv: list[str] | None = None) -> int:
             print("  " + p, file=sys.stderr)
         return 2
 
+    model = None
+    if args.ai:
+        try:
+            from . import vision
+            print("Ładuję lokalny model AI (CLIP)...")
+            model = vision.Clip()
+            print(f"  model działa na: {model.device}")
+        except ImportError:
+            print("Błąd: brak pakietów AI. W aktywnym venv wpisz:  pip install -e .[ai]\n"
+                  "(z kartą NVIDIA:  pip install -e .[ai-gpu]). Wymaga Pythona 3.10–3.14.",
+                  file=sys.stderr)
+            return 2
+
     print("Analysing video...")
-    metrics = analyze.analyze_video(src, step=args.step, cache_dir=cache, workers=args.workers)
+    metrics, embs = analyze.analyze_video(src, step=args.step, cache_dir=cache,
+                                          workers=args.workers, model=model)
+    n_samples = metrics.shape[2]
+    vis_score = labels = None
+    if model is not None:
+        prompts = settings.vision_prompts or vision.DEFAULT_PROMPTS
+        names = list(prompts)
+        temb = model.embed_texts(names)
+        w = np.array([prompts[k] for k in names], np.float32)
+        every = max(1, int(round(vision.EVERY / args.step)))
+        per = [vision.scores(e, temb, w) for e in embs]
+        vis_score = edit.upsample([p[0] for p in per], n_samples, every)
+        labels = (names, [p[1] for p in per], every)
 
     beats = np.zeros(0)
     if not args.no_beats:
@@ -146,7 +173,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print("  no beats found, cutting on a time grid")
 
-    q = edit.quality(metrics, settings)
+    q = edit.quality(metrics, settings, vis_score)
     shots = edit.choose_shots(q, args.step, dur_s, beats, settings)
     frames = edit.to_frames(shots, src.rate.fps)
     n = premiere_xml.write_cut_sequence(src, frames, out, layout=args.layout)
@@ -154,12 +181,19 @@ def main(argv: list[str] | None = None) -> int:
     report = os.path.splitext(out)[0] + "_shots.csv"
     with open(report, "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
-        w.writerow(["start_s", "end_s", "duration_s", "track", "camera", "mean_score"])
+        w.writerow(["start_s", "end_s", "duration_s", "track", "camera", "mean_score", "ai_widac"])
         for cam, a, b in shots:
             k0, k1 = int(a / args.step), max(int(a / args.step) + 1, int(b / args.step))
             ms = np.nanmean(q[cam, k0:k1]) if np.isfinite(q[cam, k0:k1]).any() else float("nan")
+            seen = ""
+            if labels:
+                names, best, every = labels
+                b_idx = best[cam][k0 // every: max(k0 // every + 1, k1 // every)]
+                b_idx = b_idx[b_idx >= 0]
+                if b_idx.size:
+                    seen = vision.label_pl(names[int(np.bincount(b_idx).argmax())])
             w.writerow([f"{a:.2f}", f"{b:.2f}", f"{b - a:.2f}", f"V{cam + 1}",
-                        src.cameras[cam].name, f"{ms:.2f}"])
+                        src.cameras[cam].name, f"{ms:.2f}", seen])
 
     durs = np.array([b - a for _, a, b in shots])
     use = {src.cameras[c].name: 0.0 for c in range(len(src.cameras))}
