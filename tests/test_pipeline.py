@@ -1,0 +1,62 @@
+import csv
+import os
+import xml.etree.ElementTree as ET
+
+import numpy as np
+import pytest
+
+from automulticam import cli, edit, premiere_xml
+
+from .make_fixture import make
+
+
+def test_windows_pathurl():
+    assert premiere_xml.pathurl_to_path("file://localhost/C%3a/Koncert/cam%201.mp4") == "C:/Koncert/cam 1.mp4"
+    assert premiere_xml.path_to_pathurl("C:\\Koncert\\cam 1.mp4") == "file://localhost/C%3A/Koncert/cam%201.mp4"
+
+
+def test_shot_lengths_and_gaps():
+    rng = np.random.default_rng(1)
+    step, dur = 0.25, 600.0
+    q = rng.normal(0, 1, (5, int(dur / step))).astype(np.float32)
+    q[2, :400] = np.nan  # camera 3 has no footage for the first 100 s
+    shots = edit.choose_shots(q, step, dur, np.arange(0.2, dur, 0.47), edit.Settings())
+    assert shots[0][1] == 0 and shots[-1][2] == dur
+    for (c1, _, b1), (c2, a2, _) in zip(shots, shots[1:]):
+        assert b1 == a2 and c1 != c2
+    for c, a, b in shots[:-1]:
+        assert 1.5 - 1e-6 <= b - a <= 5.0 + 1e-6
+    assert not any(c == 2 and a < 100 for c, a, b in shots)
+
+
+@pytest.fixture(scope="module")
+def fixture_dir(tmp_path_factory):
+    d = tmp_path_factory.mktemp("fx")
+    make(str(d))
+    return d
+
+
+def test_end_to_end(fixture_dir):
+    out = os.path.join(fixture_dir, "out.xml")
+    assert cli.main([os.path.join(fixture_dir, "koncert.xml"), "-o", out]) == 0
+    rows = list(csv.DictReader(open(os.path.join(fixture_dir, "out_shots.csv"))))
+    for r in rows:
+        s, e, cam = float(r["start_s"]), float(r["end_s"]), r["track"]
+        assert not (cam == "V3" and s < 10), "cam3 has no footage before 10 s"
+        assert not (cam == "V2" and s < 34 and e > 21), "cam2 is out of focus 20-35 s"
+        assert not (cam == "V3" and s < 49 and e > 41), "cam3 is overexposed 40-50 s"
+    # cuts land on the 120 BPM click (every 0.5 s) within one frame
+    cuts = [float(r["start_s"]) for r in rows[1:]]
+    assert all(min(c % 0.5, 0.5 - c % 0.5) < 0.04 for c in cuts)
+
+    root = ET.parse(out).getroot()
+    items = root.findall("sequence/media/video/track/clipitem")
+    assert len(items) == len(rows)
+    ends = [(int(i.findtext("start")), int(i.findtext("end"))) for i in items]
+    assert ends[0][0] == 0 and ends[-1][1] == 1500
+    assert all(a[1] == b[0] for a, b in zip(ends, ends[1:]))
+    # every file id is defined exactly once with a pathurl
+    defined = [f.get("id") for f in root.iter("file") if f.find("pathurl") is not None]
+    assert len(defined) == len(set(defined))
+    assert root.find("sequence/media/audio/track/clipitem") is not None
+    assert not list(root.iter("link"))

@@ -1,0 +1,67 @@
+# automulticam
+
+Automatyczny montaż koncertów multicam z Premiere Pro. Program analizuje każdą kamerę
+(ostrość, ekspozycja, drgania, ruch na scenie), wykrywa beat w miksie audio i składa
+sekwencję z ujęć 1,5–5 s, tnąc w rytm muzyki. Wynik to plik XML, który importujesz z powrotem do Premiere.
+
+## Instalacja (Windows)
+
+1. Python 3.11+ z [python.org](https://www.python.org/downloads/) (zaznacz „Add to PATH”).
+2. ffmpeg: `winget install Gyan.FFmpeg` (potem otwórz nowe okno terminala).
+3. W folderze repo: `pip install .`
+
+## Użycie
+
+1. W Premiere otwórz **sekwencję źródłową multicam** (tę, w której każda kamera leży na osobnej ścieżce V1, V2, …,
+   a pod spodem jest miks audio).
+2. Zaznacz ją w panelu Project i wybierz **File › Export › Final Cut Pro XML…**.
+3. Uruchom:
+
+   ```
+   automulticam "D:\Koncerty\koncert.xml"
+   ```
+
+4. W Premiere: **File › Import** pliku `koncert_auto.xml`. Pojawi się sekwencja „… AUTO” z cięciami na V1 i audio pod spodem.
+5. `koncert_auto_shots.csv` zawiera listę ujęć z oceną, co przydaje się przy strojeniu.
+
+Analiza jest zapisywana w `.automulticam_cache`, więc ponowne uruchomienie z innymi ustawieniami trwa kilka sekund.
+
+### Przydatne opcje
+
+| Opcja | Co robi |
+|---|---|
+| `--max-shot 4 --min-shot 2` | długość ujęć w sekundach |
+| `--config moje.json` | wagi i ustawienia (wzór: `config.example.json`) |
+| `--audio miks.wav --audio-offset 0` | miks z osobnego pliku, jeśli nie ma go w sekwencji |
+| `--sequence "Nazwa"` | wybór sekwencji, gdy w XML jest ich kilka |
+| `--remap D:/Footage=E:/Footage` | gdy pliki zostały przeniesione na inny dysk |
+| `--no-beats` | tnij bez patrzenia na muzykę |
+
+W `camera_bias` w configu możesz faworyzować kamery, np. `"V1": 0.5` dla głównego planu ogólnego.
+
+## Jak to działa
+
+1. **Analiza obrazu**: ffmpeg dekoduje każdą kamerę w 320×180, 4 klatki/s. Dla każdej klatki liczone są:
+   ostrość (wariancja Laplasjanu, w odniesieniu do typowej ostrości tej kamery), prześwietlenia i niedoświetlenia,
+   drgania (globalne przesunięcie obrazu) oraz ruch w kadrze.
+2. **Beat**: detekcja onsetów (spectral flux) i tracker beatów oparty na programowaniu dynamicznym,
+   z lokalnym tempem, bo każdy utwór ma inne.
+3. **Wybór ujęć**: programowanie dynamiczne po kandydatach na cięcia (beaty, a w ciszy siatka co 0,5 s).
+   Maksymalizuje sumę ocen z karą za każde cięcie, bonusem za cięcie na beat i karą za powrót A-B-A.
+   Kamera bez materiału w danym miejscu praktycznie nie może zostać wybrana.
+
+## Ograniczenia MVP
+
+- Premiere nie pozwala skryptom przełączać kątów w klipie multicam, więc wynik to zwykłe cięcia, a nie multicam.
+  Poprawki robisz przez podmianę klipu (Alt+przeciągnięcie) albo ręcznie.
+- Na razie nie ma detekcji twarzy ani wokalisty, zbliżeń czy planów ogólnych. To następny krok.
+- Przejścia i zagnieżdżone sekwencje w sekwencji źródłowej są pomijane.
+
+## Testy
+
+```
+pip install .[dev]
+pytest
+```
+
+Testy generują syntetyczne nagranie z 3 kamer (jedna nieostra w części, jedna z dziurą i prześwietleniem) z klikiem 120 BPM.

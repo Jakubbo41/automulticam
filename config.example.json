@@ -1,0 +1,12 @@
+{
+  "min_shot": 1.5,
+  "max_shot": 5.0,
+  "cut_penalty": 0.4,
+  "beat_bonus": 0.6,
+  "aba_penalty": 0.5,
+  "w_sharp": 1.0,
+  "w_exposure": 2.0,
+  "w_shake": 1.0,
+  "w_motion": 0.5,
+  "camera_bias": {"V1": 0.3, "V4": -0.2}
+}

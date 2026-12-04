@@ -1,0 +1,116 @@
+"""automulticam: auto-cut a synced multicam concert from a Premiere Pro XML export.
+
+    automulticam concert.xml -o concert_auto.xml
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import os
+import sys
+import time
+
+import numpy as np
+
+from . import analyze, edit, premiere_xml
+
+
+def _parse_remap(items: list[str]) -> list[tuple[str, str]]:
+    out = []
+    for it in items or []:
+        if "=" not in it:
+            raise SystemExit(f"--remap expects OLD=NEW, got {it!r}")
+        old, new = it.split("=", 1)
+        out.append((old.replace("\\", "/"), new.replace("\\", "/")))
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="automulticam", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("xml", help="Final Cut Pro XML exported from Premiere (multicam source sequence)")
+    ap.add_argument("-o", "--output", help="output XML (default: <input>_auto.xml)")
+    ap.add_argument("--sequence", help="name of the multicam source sequence in the XML")
+    ap.add_argument("--audio", help="audio file with the concert mix (default: audio from the sequence)")
+    ap.add_argument("--audio-offset", type=float, default=0.0, help="timeline position of --audio (s)")
+    ap.add_argument("--config", help="JSON settings file (see config.example.json)")
+    ap.add_argument("--min-shot", type=float)
+    ap.add_argument("--max-shot", type=float)
+    ap.add_argument("--step", type=float, default=0.25, help="analysis step in seconds")
+    ap.add_argument("--workers", type=int, default=3, help="cameras analysed in parallel")
+    ap.add_argument("--no-beats", action="store_true", help="ignore the music, cut on a time grid")
+    ap.add_argument("--remap", action="append", metavar="OLD=NEW",
+                    help="rewrite media path prefixes, e.g. D:/Footage=E:/Footage")
+    ap.add_argument("--cache", help="cache dir for analysis (default: next to the output)")
+    args = ap.parse_args(argv)
+
+    t_start = time.time()
+    settings = edit.Settings()
+    if args.config:
+        with open(args.config, encoding="utf-8") as fh:
+            settings = edit.Settings.from_dict(json.load(fh))
+    if args.min_shot is not None:
+        settings.min_shot = args.min_shot
+    if args.max_shot is not None:
+        settings.max_shot = args.max_shot
+    if settings.min_shot >= settings.max_shot:
+        raise SystemExit("min_shot must be smaller than max_shot")
+
+    out = args.output or os.path.splitext(args.xml)[0] + "_auto.xml"
+    cache = args.cache or os.path.join(os.path.dirname(os.path.abspath(out)), ".automulticam_cache")
+
+    src = premiere_xml.load_source_sequence(args.xml, args.sequence, _parse_remap(args.remap))
+    dur_s = src.duration / src.rate.fps
+    print(f"Sequence '{src.name}': {len(src.cameras)} video tracks, {dur_s / 60:.1f} min, "
+          f"{src.rate.fps:.3f} fps")
+    missing = [c.path for cam in src.cameras for c in cam.clips if not os.path.exists(c.path)]
+    if missing:
+        print("Media not found (use --remap OLD=NEW):", file=sys.stderr)
+        for p in sorted(set(missing))[:10]:
+            print("  " + p, file=sys.stderr)
+        return 2
+
+    print("Analysing video...")
+    metrics = analyze.analyze_video(src, step=args.step, cache_dir=cache, workers=args.workers)
+
+    beats = np.zeros(0)
+    if not args.no_beats:
+        print("Detecting beats...")
+        y = analyze.timeline_audio(src, args.audio, args.audio_offset)
+        beats = analyze.detect_beats(y)
+        if beats.size > 1:
+            print(f"  {beats.size} beats, median {60 / np.median(np.diff(beats)):.0f} BPM")
+        else:
+            print("  no beats found, cutting on a time grid")
+
+    q = edit.quality(metrics, settings)
+    shots = edit.choose_shots(q, args.step, dur_s, beats, settings)
+    frames = edit.to_frames(shots, src.rate.fps)
+    n = premiere_xml.write_cut_sequence(src, frames, out)
+
+    report = os.path.splitext(out)[0] + "_shots.csv"
+    with open(report, "w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(["start_s", "end_s", "duration_s", "track", "camera", "mean_score"])
+        for cam, a, b in shots:
+            k0, k1 = int(a / args.step), max(int(a / args.step) + 1, int(b / args.step))
+            ms = np.nanmean(q[cam, k0:k1]) if np.isfinite(q[cam, k0:k1]).any() else float("nan")
+            w.writerow([f"{a:.2f}", f"{b:.2f}", f"{b - a:.2f}", f"V{cam + 1}",
+                        src.cameras[cam].name, f"{ms:.2f}"])
+
+    durs = np.array([b - a for _, a, b in shots])
+    use = {src.cameras[c].name: 0.0 for c in range(len(src.cameras))}
+    for c, a, b in shots:
+        use[src.cameras[c].name] += b - a
+    print(f"{len(shots)} shots (avg {durs.mean():.1f}s, min {durs.min():.1f}s, max {durs.max():.1f}s), "
+          f"{n} clips on V1")
+    for name, t in use.items():
+        print(f"  {name}: {100 * t / dur_s:.0f}%")
+    print(f"Wrote {out}\n      {report}\nDone in {time.time() - t_start:.0f}s. "
+          "In Premiere: File > Import the XML.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
