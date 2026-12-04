@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import subprocess
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import cv2
@@ -18,7 +19,8 @@ METRICS = ("sharp", "bright", "clip_hi", "clip_lo", "motion", "shake")
 
 
 def _ffmpeg_frames(path: str, start_s: float, dur_s: float, fps: float):
-    cmd = [FFMPEG, "-v", "error", "-nostdin", "-hwaccel", "auto", "-ss", f"{start_s:.3f}",
+    cmd = [FFMPEG, "-v", "error", "-nostdin", "-hwaccel", "auto",
+           "-skip_loop_filter", "all", "-flags2", "fast", "-ss", f"{start_s:.3f}",
            "-i", path, "-t", f"{dur_s:.3f}", "-an", "-vf", f"fps={fps},scale={W}:{H},format=gray",
            "-f", "rawvideo", "-"]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -57,8 +59,13 @@ def frame_metrics(gray: np.ndarray, prev: np.ndarray | None) -> tuple[float, ...
     return sharp, bright, clip_hi, clip_lo, motion, shake
 
 
-def analyze_camera(cam: Camera, fps_seq: float, n_samples: int, step: float) -> np.ndarray:
-    """Return array (len(METRICS), n_samples), NaN where the camera has no media."""
+def analyze_camera(cam: Camera, fps_seq: float, n_samples: int, step: float,
+                   progress=None) -> np.ndarray:
+    """Return array (len(METRICS), n_samples), NaN where the camera has no media.
+
+    progress(seconds) is called with the number of media seconds analysed so far.
+    """
+    done = 0.0
     out = np.full((len(METRICS), n_samples), np.nan, dtype=np.float32)
     for clip in cam.clips:
         t0 = clip.start / fps_seq
@@ -74,7 +81,71 @@ def analyze_camera(cam: Camera, fps_seq: float, n_samples: int, step: float) -> 
                 break
             out[:, idx] = frame_metrics(frame, prev)
             prev = frame
+            if progress is not None:
+                progress(done + (k + 1) * step)
+        done += dur
+        if progress is not None:
+            progress(done)
     return out
+
+
+def _drive_of(cam: Camera) -> str:
+    """Physical-ish drive key: cameras on the same disk are read one at a time."""
+    p = cam.clips[0].path if cam.clips else ""
+    drive = os.path.splitdrive(os.path.abspath(p))[0].upper()
+    if drive:
+        return drive
+    try:
+        return str(os.stat(p).st_dev)
+    except OSError:
+        return "?"
+
+
+def _fmt(sec: float) -> str:
+    sec = int(max(0, sec))
+    return f"{sec // 3600}:{sec % 3600 // 60:02d}:{sec % 60:02d}" if sec >= 3600 else f"{sec // 60}:{sec % 60:02d}"
+
+
+class Progress:
+    """One status line: overall % and ETA, plus % per camera."""
+
+    def __init__(self, totals: dict[int, float], names: dict[int, str], stream=None):
+        import sys
+        import threading
+        self.totals, self.names = totals, names
+        self.done = {k: 0.0 for k in totals}
+        self.t0 = time.time()
+        self.last = 0.0
+        self.lock = threading.Lock()
+        self.stream = stream or sys.stdout
+        self.tty = getattr(self.stream, "isatty", lambda: False)()
+
+    def update(self, cam: int, seconds: float, force: bool = False) -> None:
+        with self.lock:
+            self.done[cam] = min(seconds, self.totals[cam])
+            now = time.time()
+            if not force and now - self.last < (1.0 if self.tty else 30.0):
+                return
+            self.last = now
+            total = sum(self.totals.values()) or 1.0
+            done = sum(self.done.values())
+            el = now - self.t0
+            eta = el * (total - done) / done if done > 0 else 0
+            per = "  ".join(f"{self.names[k][:12]} {100 * self.done[k] / (self.totals[k] or 1):3.0f}%"
+                            for k in self.totals)
+            line = f"  {100 * done / total:5.1f}%  minęło {_fmt(el)}  zostało ~{_fmt(eta)}  |  {per}"
+            if self.tty:
+                self.stream.write("\r" + line[:200].ljust(120))
+            else:
+                self.stream.write(line + "\n")
+            self.stream.flush()
+
+    def finish(self) -> None:
+        if self.totals:
+            k = next(iter(self.totals))
+            self.update(k, self.done[k], force=True)
+        if self.tty:
+            self.stream.write("\n")
 
 
 def _cache_key(cam: Camera, step: float) -> str:
@@ -86,14 +157,21 @@ def _cache_key(cam: Camera, step: float) -> str:
 
 
 def analyze_video(src: SourceSequence, step: float = 0.25, cache_dir: str | None = None,
-                  workers: int = 3, log=print) -> np.ndarray:
-    """Return metrics array of shape (n_cams, len(METRICS), n_samples)."""
+                  workers: int = 0, log=print) -> np.ndarray:
+    """Return metrics array of shape (n_cams, len(METRICS), n_samples).
+
+    workers=0 (auto): cameras on the same drive are read one after another (parallel reads
+    make a hard disk seek constantly), different drives run in parallel.
+    """
     fps = src.rate.fps
     n = int(np.ceil(src.duration / fps / step))
+    results: dict[int, np.ndarray] = {}
+    todo: list[tuple[Camera, str | None]] = []
 
-    def run(cam: Camera) -> np.ndarray:
+    for cam in src.cameras:
         if not cam.clips:
-            return np.full((len(METRICS), n), np.nan, dtype=np.float32)
+            results[cam.index] = np.full((len(METRICS), n), np.nan, dtype=np.float32)
+            continue
         path = None
         if cache_dir:
             os.makedirs(cache_dir, exist_ok=True)
@@ -101,17 +179,40 @@ def analyze_video(src: SourceSequence, step: float = 0.25, cache_dir: str | None
             if os.path.exists(path):
                 arr = np.load(path)
                 if arr.shape[1] == n:
-                    log(f"  {cam.name}: cached")
-                    return arr
-        log(f"  {cam.name}: analyzing {len(cam.clips)} clip(s)...")
-        arr = analyze_camera(cam, fps, n, step)
-        if path:
-            np.save(path, arr)
-        return arr
+                    log(f"  {cam.name}: z pamięci podręcznej (cache)")
+                    results[cam.index] = arr
+                    continue
+        todo.append((cam, path))
 
-    with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
-        results = list(ex.map(run, src.cameras))
-    return np.stack(results) if results else np.zeros((0, len(METRICS), n), np.float32)
+    if todo:
+        totals = {cam.index: sum((c.end - c.start) / fps for c in cam.clips) for cam, _ in todo}
+        prog = Progress(totals, {cam.index: cam.name for cam, _ in todo})
+        if workers and workers > 0:
+            groups = [todo[i::workers] for i in range(min(workers, len(todo)))]
+        else:
+            by_drive: dict[str, list] = {}
+            for item in todo:
+                by_drive.setdefault(_drive_of(item[0]), []).append(item)
+            groups = list(by_drive.values())
+        log(f"  {len(todo)} kamer(y), {sum(totals.values()) / 60:.0f} min materiału, "
+            f"{len(groups)} równolegle")
+
+        def run_group(items):
+            for cam, path in items:
+                arr = analyze_camera(cam, fps, n, step,
+                                     progress=lambda sec, i=cam.index: prog.update(i, sec))
+                if path:
+                    np.save(path, arr)  # saved per camera, so an interrupted run keeps finished ones
+                results[cam.index] = arr
+
+        with ThreadPoolExecutor(max_workers=len(groups)) as ex:
+            for f in [ex.submit(run_group, g) for g in groups]:
+                f.result()
+        prog.finish()
+
+    if not src.cameras:
+        return np.zeros((0, len(METRICS), n), np.float32)
+    return np.stack([results[c.index] for c in src.cameras])
 
 
 # --------------------------------------------------------------------------- audio

@@ -60,7 +60,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--min-shot", type=float)
     ap.add_argument("--max-shot", type=float)
     ap.add_argument("--step", type=float, default=0.25, help="analysis step in seconds")
-    ap.add_argument("--workers", type=int, default=3, help="cameras analysed in parallel")
+    ap.add_argument("--workers", type=int, default=0,
+                    help="cameras analysed in parallel (default: one per drive)")
     ap.add_argument("--no-beats", action="store_true", help="ignore the music, cut on a time grid")
     ap.add_argument("--remap", action="append", metavar="OLD=NEW",
                     help="rewrite media path prefixes, e.g. D:/Footage=E:/Footage")
@@ -70,6 +71,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--ffmpeg", help="path to ffmpeg.exe if it is not on PATH")
     ap.add_argument("--cache", help="cache dir for analysis (default: next to the output)")
     args = ap.parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")  # Polish characters on odd Windows code pages
+        except Exception:
+            pass
 
     t_start = time.time()
     settings = edit.Settings()
