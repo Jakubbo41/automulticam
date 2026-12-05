@@ -51,11 +51,13 @@ class Notes:
     share_max: dict[int, float] = field(default_factory=dict)
     share_min: dict[int, float] = field(default_factory=dict)
     rate: float = 1.0
+    when_no_singing: dict[int, float] = field(default_factory=dict)  # needs --ai (singing detection)
     ranges: list[RangeRule] = field(default_factory=list)
     messages: list[str] = field(default_factory=list)
 
     def empty(self) -> bool:
-        return not (self.bias or self.share_max or self.share_min or self.ranges or self.rate != 1.0)
+        return not (self.bias or self.share_max or self.share_min or self.ranges or self.rate != 1.0
+                    or self.when_no_singing)
 
 
 _CAM = r"v\s*(\d+)"
@@ -96,13 +98,19 @@ def _parse_command(t: str, rule: RangeRule) -> bool:
 def _parse_camera_line(cam: int, desc: str, notes: Notes, raw: str) -> None:
     understood = []
     b = 0.0
-    if re.search(r"ulubion|najlepsz|glown|wiecej", desc):
+    if not desc.strip():
+        return  # "V1:" with nothing after it
+    if re.search(r"(gdy|kiedy|jak)\s+nie\s+(ma|slychac|spiewa)\w*\s*(wokal|spiew)|bez\s+(wokal|spiew)"
+                 r"|(gdy|kiedy)\s+nikt\s+nie\s+spiewa", desc):
+        notes.when_no_singing[cam] = 1.0
+        understood.append("gdy nikt nie śpiewa (wymaga --ai)")
+    if re.search(r"ulubion|najlepsz|glown|wiecej|czesciej", desc):
         b += 0.7
         understood.append("ulubiona")
     if re.search(r"tylko gdy nie ma innej|awaryjn|ostatecznosc", desc):
         b -= 3.0
         understood.append("awaryjna")
-    elif re.search(r"slab|unikaj|mniej|gorsz", desc):
+    elif re.search(r"slab|unikaj|mniej|gorsz|rzadz", desc):
         b -= 0.7
         understood.append("rzadziej")
     m = re.search(r"(?:^|\s)(\+\+|\+|--|-)(?:\s|$|,)", " " + desc + " ")

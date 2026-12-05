@@ -134,8 +134,10 @@ def test_ai_mode_with_fake_model(fixture_dir, tmp_path, monkeypatch):
     assert all(float(r["spiew"]) > 0.9 for r in rows)
     assert list((tmp_path / "cache").glob("*_clip.npy"))
     assert list((tmp_path / "cache").glob("*_face.npy"))
-    # second run comes from the cache (embeddings included)
-    assert cli.main([os.path.join(fixture_dir, "koncert.xml"), "-o", out, "--ai",
+    # second run comes from the cache (embeddings included), with a singing-dependent note
+    uw = tmp_path / "u.txt"
+    uw.write_text("V3: perkusja gdy nie ma wokalisty\n", encoding="utf-8")
+    assert cli.main([os.path.join(fixture_dir, "koncert.xml"), "-o", out, "--ai", "--uwagi", str(uw),
                      "--cache", str(tmp_path / "cache")]) == 0
 
 
@@ -230,3 +232,16 @@ def test_face_tracker_with_fake_detector():
     _, act2 = tr.update(np.stack([moved] * 3, axis=2), moved)
     _, act3 = tr.update(np.stack([moved] * 3, axis=2), moved)  # nothing changes
     assert act2 > 0.3 and act3 == 0
+
+
+def test_parse_kuba_notes():
+    from automulticam import notes
+    n = notes.parse_text("""v1:
+v2:
+v3:
+v4: perkusksja gdy nie ma wokalisty, gdy nie slychac spiewu
+v5:chcialbym aby ta kamera pojawiala sie rzadziej
+""")
+    assert n.when_no_singing == {3: 1.0}
+    assert n.bias.get(4, 0) < 0
+    assert not any("NIE ROZUMIEM" in m for m in n.messages)

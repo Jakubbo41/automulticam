@@ -219,6 +219,17 @@ def main(argv: list[str] | None = None) -> int:
         print("  " + m)
     bias, rate = notes_mod.build_arrays(notes, len(src.cameras), n_samples, args.step)
 
+    if notes.when_no_singing:
+        if sing is None:
+            print("  uwaga: reguła „gdy nikt nie śpiewa” działa tylko z --ai (pomijam ją)")
+        else:
+            s0 = np.nan_to_num(sing)
+            for c, b in notes.when_no_singing.items():
+                if 0 <= c < s0.shape[0]:
+                    others = np.delete(s0, c, axis=0).max(axis=0) if s0.shape[0] > 1 else np.zeros(n_samples)
+                    k = max(1, int(round(2.0 / args.step)))  # look at ~2 s, singers take breaths
+                    singing_now = np.convolve(others, np.ones(k) / k, mode="same") > 0.3
+                    bias[c] += np.where(singing_now, -b, b).astype(np.float32)
     if sing is not None:
         extra = settings.w_singing * np.nan_to_num(sing)
         vis_score = extra if vis_score is None else np.nan_to_num(vis_score) + extra

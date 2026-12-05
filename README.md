@@ -93,7 +93,8 @@ V5 = min 10%
 ```
 
 Słowa, które działają przy kamerach: `ulubiona`, `główna`, `więcej`, `+`, `++` (częściej);
-`słaba`, `unikaj`, `mniej`, `-`, `--` (rzadziej); `tylko gdy nie ma innej` / `awaryjna`;
+`słaba`, `unikaj`, `mniej`, `rzadziej`, `-`, `--` (rzadziej); `tylko gdy nie ma innej` / `awaryjna`;
+`gdy nikt nie śpiewa` / `gdy nie ma wokalisty` (np. perkusja między zwrotkami, wymaga `--ai`);
 `max 20%`, `min 10%` (udział w całym montażu). Reszta to opis dla Ciebie.
 Program na starcie wypisuje, jak zrozumiał każdą linijkę; linie z `NIE ROZUMIEM` zostały pominięte.
 
