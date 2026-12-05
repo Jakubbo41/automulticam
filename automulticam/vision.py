@@ -32,22 +32,26 @@ STD = np.array([0.26862954, 0.26130258, 0.27577711], np.float32)
 # What makes a concert shot good or bad. Weight > 0 = want, < 0 = avoid.
 DEFAULT_PROMPTS: dict[str, float] = {
     "a close-up photo of a singer singing into a microphone": 1.0,
-    "a close-up photo of a musician playing a guitar": 0.8,
+    "a photo of a guitarist playing an electric guitar on stage": 0.8,
+    "a photo of a bass player playing a bass guitar on stage": 0.8,
     "a photo of a drummer playing drums": 0.6,
     "a photo of a musician playing a keyboard": 0.5,
     "a wide shot of a band performing on a concert stage": 0.5,
+    "a photo of a band on stage seen from behind, facing the crowd": 0.6,
+    "a wide shot of a stage seen over the heads of the audience": 0.4,
     "a photo of the audience at a concert": 0.2,
     "a dark blurry photo where nothing is visible": -1.5,
-    "a photo of an empty stage": -0.8,
+    "a photo of an empty stage with no musicians": -0.8,
     "a photo of a ceiling, a floor or a wall": -1.5,
-    "a photo of a person's back blocking the camera": -1.0,
+    "a photo where a head or a back fills the whole frame and blocks the view": -1.0,
 }
 
 # Short Polish labels for the shot report.
 LABELS_PL = {
-    "singer": "wokal", "guitar": "gitara", "drummer": "perkusja", "keyboard": "klawisze",
-    "wide shot": "plan ogólny", "audience": "publiczność", "dark blurry": "ciemno/nieostro",
-    "empty stage": "pusta scena", "ceiling": "sufit/podłoga", "back blocking": "zasłonięte",
+    "singer": "wokal", "guitarist": "gitara", "bass player": "bas", "drummer": "perkusja",
+    "keyboard": "klawisze", "seen from behind": "zza zespołu", "over the heads": "zza publiczności",
+    "wide shot of a band": "plan ogólny", "audience at": "publiczność", "dark blurry": "ciemno/nieostro",
+    "empty stage": "pusta scena", "ceiling": "sufit/podłoga", "blocks the view": "zasłonięte",
 }
 
 
