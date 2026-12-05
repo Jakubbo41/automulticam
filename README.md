@@ -126,6 +126,13 @@ pip uninstall -y onnxruntime-gpu onnxruntime
 pip install -e .[ai-dml]
 ```
 
+Razem z `--ai` działa też **wykrywanie śpiewu**: detektor twarzy (YuNet, 0,2 MB) znajduje największą twarz w kadrze
+i porównuje okolice ust co 0,25 s, odejmując ruch całej głowy. Ruszające się usta na zbliżeniu dają kamerze bonus,
+więc montaż częściej pokazuje osobę, która właśnie śpiewa. Działa na zbliżeniach i planach średnich, na planie ogólnym
+twarze są za małe. W CSV kolumna `spiew` (0–1) pokazuje, ile było śpiewu w ujęciu. Strojenie w configu:
+`w_singing` (waga, domyślnie 1.5) i `sing_threshold` (czułość, domyślnie 0.25, mniej = czulej).
+`--bez-spiewu` wyłącza tę część.
+
 Uruchomienie: `automulticam koncert.xml --ai`. W `_shots.csv` kolumna `ai_widac` mówi, co model widział w każdym ujęciu.
 Kamery już przeanalizowane bez `--ai` zostaną przeliczone raz jeszcze (model potrzebuje obrazu).
 Wagi i opisy kadrów można zmienić w configu (`w_vision`, `vision_prompts`) bez ponownej analizy wideo.

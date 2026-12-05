@@ -21,6 +21,8 @@ class Settings:
     w_shake: float = 1.0
     w_motion: float = 0.5
     w_vision: float = 1.0          # weight of the local AI model (--ai)
+    w_singing: float = 1.5         # bonus for a visible face with a moving (singing) mouth
+    sing_threshold: float = 0.25   # mouth movement that counts as full singing (lower = more sensitive)
     vision_prompts: dict[str, float] = field(default_factory=dict)  # overrides DEFAULT_PROMPTS
     no_media: float = -50.0        # score per second for a camera without footage
     camera_bias: dict[int, float] = field(default_factory=dict)  # track index -> bonus

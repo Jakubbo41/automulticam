@@ -115,12 +115,25 @@ def test_ai_mode_with_fake_model(fixture_dir, tmp_path, monkeypatch):
     from .fake_clip import make as make_clip
     make_clip(str(tmp_path))
     monkeypatch.setattr(vision, "MODEL_DIR", tmp_path)
+    from automulticam import faces
+
+    class FakeTracker:  # pretends a face with a moving mouth is always visible
+        def __init__(self, *a, **k):
+            pass
+
+        def update(self, rgb, gray):
+            return 0.3, 0.5
+
+    monkeypatch.setattr(faces, "model_path", lambda: None)
+    monkeypatch.setattr(faces, "FaceTracker", FakeTracker)
     out = os.path.join(fixture_dir, "ai.xml")
     assert cli.main([os.path.join(fixture_dir, "koncert.xml"), "-o", out, "--ai",
                      "--cache", str(tmp_path / "cache")]) == 0
     rows = list(csv.DictReader(open(os.path.join(fixture_dir, "ai_shots.csv"))))
     assert rows and all(r["ai_widac"] for r in rows)
+    assert all(float(r["spiew"]) > 0.9 for r in rows)
     assert list((tmp_path / "cache").glob("*_clip.npy"))
+    assert list((tmp_path / "cache").glob("*_face.npy"))
     # second run comes from the cache (embeddings included)
     assert cli.main([os.path.join(fixture_dir, "koncert.xml"), "-o", out, "--ai",
                      "--cache", str(tmp_path / "cache")]) == 0
@@ -180,3 +193,40 @@ def test_markers(fixture_dir, tmp_path):
             assert cam != "V1"
         if a < 49.9 and b > 40.1:
             assert cam == "V2"
+
+
+def test_singing_score():
+    from automulticam import faces
+    n = 40
+    face = np.zeros((2, n), np.float32)
+    face[0] = 0.3
+    face[1, 20:] = 0.5          # mouth starts moving half way
+    face[:, :4] = np.nan        # no media at the start
+    s = faces.singing_score(face, 0.25)
+    assert np.isnan(s[:4]).all()
+    assert np.nanmax(s[5:15]) == 0 and s[25:35].min() > 0.9
+
+
+def test_face_tracker_with_fake_detector():
+    from automulticam import faces
+
+    class Det:
+        def setInputSize(self, size):
+            pass
+
+        def detect(self, img):
+            # x, y, w, h, right eye, left eye, nose, right mouth, left mouth, score
+            return 1, np.array([[100, 40, 80, 100, 120, 75, 160, 75, 140, 100, 122, 115, 158, 115, 0.9]],
+                               np.float32)
+
+    tr = faces.FaceTracker(320, 180, detector=Det())
+    rng = np.random.default_rng(0)
+    base = rng.integers(0, 255, (180, 320), dtype=np.uint8)
+    rgb = np.stack([base] * 3, axis=2)
+    size, act = tr.update(rgb, base)
+    assert act == 0 and abs(size - 100 / 180) < 1e-6
+    moved = base.copy()
+    moved[105:140, 110:170] = rng.integers(0, 255, (35, 60), dtype=np.uint8)  # only the mouth changes
+    _, act2 = tr.update(np.stack([moved] * 3, axis=2), moved)
+    _, act3 = tr.update(np.stack([moved] * 3, axis=2), moved)  # nothing changes
+    assert act2 > 0.3 and act3 == 0

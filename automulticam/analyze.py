@@ -77,7 +77,7 @@ def frame_metrics(gray: np.ndarray, prev: np.ndarray | None) -> tuple[float, ...
 
 
 def analyze_camera(cam: Camera, fps_seq: float, n_samples: int, step: float,
-                   progress=None, model=None) -> tuple[np.ndarray, np.ndarray | None]:
+                   progress=None, model=None, face_factory=None):
     """Return (metrics (len(METRICS), n_samples), clip embeddings (n_v, 512) or None).
 
     NaN where the camera has no media. progress(seconds) gets media seconds done so far.
@@ -88,6 +88,7 @@ def analyze_camera(cam: Camera, fps_seq: float, n_samples: int, step: float,
     n_v = (n_samples + every - 1) // every
     emb = np.full((n_v, 512), np.nan, np.float16) if model is not None else None
     batch: list[tuple[int, np.ndarray]] = []
+    face = np.full((2, n_samples), np.nan, np.float32) if face_factory is not None else None
 
     def flush():
         if batch:
@@ -105,6 +106,7 @@ def analyze_camera(cam: Camera, fps_seq: float, n_samples: int, step: float,
         # seek so that decoded frames land on our timeline sample grid
         offset = first * step - t0
         prev = None
+        tracker = face_factory() if face_factory is not None else None
         for k, rgb in enumerate(_ffmpeg_frames(clip.path, src0 + offset, dur - offset, 1.0 / step)):
             idx = first + k
             if idx >= n_samples:
@@ -112,6 +114,8 @@ def analyze_camera(cam: Camera, fps_seq: float, n_samples: int, step: float,
             frame = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
             out[:, idx] = frame_metrics(frame, prev)
             prev = frame
+            if tracker is not None:
+                face[:, idx] = tracker.update(rgb, frame)
             if model is not None and idx % every == 0:
                 batch.append((idx // every, rgb.copy()))
                 if len(batch) >= 32:
@@ -123,7 +127,7 @@ def analyze_camera(cam: Camera, fps_seq: float, n_samples: int, step: float,
             progress(done)
     if model is not None:
         flush()
-    return out, emb
+    return out, emb, face
 
 
 def _drive_of(cam: Camera) -> str:
@@ -196,7 +200,7 @@ def _cache_key(cam: Camera, step: float) -> str:
 
 
 def analyze_video(src: SourceSequence, step: float = 0.25, cache_dir: str | None = None,
-                  workers: int = 0, log=print, model=None) -> tuple[np.ndarray, list | None]:
+                  workers: int = 0, log=print, model=None, face_factory=None):
     """Return (metrics (n_cams, len(METRICS), n_samples), per-camera CLIP embeddings or None).
 
     workers=0 (auto): cameras on the same drive are read one after another (parallel reads
@@ -209,25 +213,31 @@ def analyze_video(src: SourceSequence, step: float = 0.25, cache_dir: str | None
     n_v = (n + every - 1) // every
     results: dict[int, np.ndarray] = {}
     embs: dict[int, np.ndarray] = {}
+    fcs: dict[int, np.ndarray] = {}
     todo: list[tuple[Camera, str | None]] = []
 
     for cam in src.cameras:
         if not cam.clips:
             results[cam.index] = np.full((len(METRICS), n), np.nan, dtype=np.float32)
             embs[cam.index] = np.full((n_v, 512), np.nan, np.float16)
+            fcs[cam.index] = np.full((2, n), np.nan, np.float32)
             continue
         path = None
         if cache_dir:
             os.makedirs(cache_dir, exist_ok=True)
             path = os.path.join(cache_dir, f"cam{cam.index}_{_cache_key(cam, step)}.npy")
             vpath = path[:-4] + "_clip.npy"
-            if os.path.exists(path) and (model is None or os.path.exists(vpath)):
+            fpath = path[:-4] + "_face.npy"
+            if (os.path.exists(path) and (model is None or os.path.exists(vpath))
+                    and (face_factory is None or os.path.exists(fpath))):
                 arr = np.load(path)
                 if arr.shape[1] == n:
                     log(f"  {cam.name}: z pamięci podręcznej (cache)")
                     results[cam.index] = arr
                     if model is not None:
                         embs[cam.index] = np.load(vpath)
+                    if face_factory is not None:
+                        fcs[cam.index] = np.load(fpath)
                     continue
         todo.append((cam, path))
 
@@ -246,16 +256,20 @@ def analyze_video(src: SourceSequence, step: float = 0.25, cache_dir: str | None
 
         def run_group(items):
             for cam, path in items:
-                arr, emb = analyze_camera(cam, fps, n, step, model=model,
-                                          progress=lambda sec, i=cam.index: prog.update(i, sec))
+                arr, emb, fc = analyze_camera(cam, fps, n, step, model=model, face_factory=face_factory,
+                                              progress=lambda sec, i=cam.index: prog.update(i, sec))
                 if path:
                     # saved per camera, so an interrupted run keeps finished ones
                     if emb is not None:
                         np.save(path[:-4] + "_clip.npy", emb)
+                    if fc is not None:
+                        np.save(path[:-4] + "_face.npy", fc)
                     np.save(path, arr)
                 results[cam.index] = arr
                 if emb is not None:
                     embs[cam.index] = emb
+                if fc is not None:
+                    fcs[cam.index] = fc
 
         with ThreadPoolExecutor(max_workers=len(groups)) as ex:
             for f in [ex.submit(run_group, g) for g in groups]:
@@ -263,9 +277,11 @@ def analyze_video(src: SourceSequence, step: float = 0.25, cache_dir: str | None
         prog.finish()
 
     if not src.cameras:
-        return np.zeros((0, len(METRICS), n), np.float32), None
+        return np.zeros((0, len(METRICS), n), np.float32), None, None
     metrics = np.stack([results[c.index] for c in src.cameras])
-    return metrics, ([embs[c.index] for c in src.cameras] if model is not None else None)
+    return (metrics,
+            [embs[c.index] for c in src.cameras] if model is not None else None,
+            np.stack([fcs[c.index] for c in src.cameras]) if face_factory is not None else None)
 
 
 # --------------------------------------------------------------------------- audio

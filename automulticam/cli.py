@@ -66,6 +66,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--bez-markerow", action="store_true", help="ignore Premiere sequence markers")
     ap.add_argument("--ai", action="store_true",
                     help="local AI model (CLIP) recognises what is in the shot; needs: pip install -e .[ai]")
+    ap.add_argument("--bez-spiewu", action="store_true",
+                    help="with --ai: skip face/mouth detection (who is singing)")
     ap.add_argument("--no-beats", action="store_true", help="ignore the music, cut on a time grid")
     ap.add_argument("--remap", action="append", metavar="OLD=NEW",
                     help="rewrite media path prefixes, e.g. D:/Footage=E:/Footage")
@@ -158,10 +160,20 @@ def main(argv: list[str] | None = None) -> int:
             return 2
 
     print("Analysing video...")
-    metrics, embs = analyze.analyze_video(src, step=args.step, cache_dir=cache,
-                                          workers=args.workers, model=model)
+    face_factory = None
+    if args.ai and not args.bez_spiewu:
+        from . import faces
+        faces.model_path()  # download once, before the worker threads start
+        face_factory = lambda: faces.FaceTracker(analyze.W, analyze.H)  # noqa: E731
+        print("  wykrywanie śpiewu (twarze + ruch ust): włączone")
+    metrics, embs, face = analyze.analyze_video(src, step=args.step, cache_dir=cache,
+                                                workers=args.workers, model=model,
+                                                face_factory=face_factory)
     n_samples = metrics.shape[2]
     vis_score = labels = None
+    sing = None
+    if face is not None:
+        sing = np.stack([faces.singing_score(face[c], args.step, settings.sing_threshold) for c in range(face.shape[0])])
     if model is not None:
         prompts = settings.vision_prompts or vision.DEFAULT_PROMPTS
         names = list(prompts)
@@ -207,6 +219,9 @@ def main(argv: list[str] | None = None) -> int:
         print("  " + m)
     bias, rate = notes_mod.build_arrays(notes, len(src.cameras), n_samples, args.step)
 
+    if sing is not None:
+        extra = settings.w_singing * np.nan_to_num(sing)
+        vis_score = extra if vis_score is None else np.nan_to_num(vis_score) + extra
     q = edit.quality(metrics, settings, vis_score)
     shots = edit.choose_shots(q, args.step, dur_s, beats, settings, bias, rate)
     # share limits ("max 20%"): raise/lower a camera's score until its screen time fits
@@ -235,7 +250,7 @@ def main(argv: list[str] | None = None) -> int:
     report = os.path.splitext(out)[0] + "_shots.csv"
     with open(report, "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
-        w.writerow(["start_s", "end_s", "duration_s", "track", "camera", "mean_score", "ai_widac"])
+        w.writerow(["start_s", "end_s", "duration_s", "track", "camera", "mean_score", "ai_widac", "spiew"])
         for cam, a, b in shots:
             k0, k1 = int(a / args.step), max(int(a / args.step) + 1, int(b / args.step))
             ms = np.nanmean(q[cam, k0:k1]) if np.isfinite(q[cam, k0:k1]).any() else float("nan")
@@ -246,8 +261,11 @@ def main(argv: list[str] | None = None) -> int:
                 b_idx = b_idx[b_idx >= 0]
                 if b_idx.size:
                     seen = vision.label_pl(names[int(np.bincount(b_idx).argmax())])
+            sg = ""
+            if sing is not None and np.isfinite(sing[cam, k0:k1]).any():
+                sg = f"{np.nanmean(sing[cam, k0:k1]):.2f}"
             w.writerow([f"{a:.2f}", f"{b:.2f}", f"{b - a:.2f}", f"V{cam + 1}",
-                        src.cameras[cam].name, f"{ms:.2f}", seen])
+                        src.cameras[cam].name, f"{ms:.2f}", seen, sg])
 
     durs = np.array([b - a for _, a, b in shots])
     use = {src.cameras[c].name: 0.0 for c in range(len(src.cameras))}
